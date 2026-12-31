@@ -16,7 +16,7 @@ flowchart TD
 
 ## Local Python transport
 
-Each Python client starts one Blood executable with its working directory set to the requested database. The BV03 protocol uses private stdin/stdout pipes with one request in flight, 64-bit little-endian frame lengths, UTF-8 identifiers, float32 vectors and float64 distances. The maximum frame payload is 64 MiB. The client serializes calls and never automatically retries writes. The worker owns the directory lock, journal and indexes.
+Each Python client starts one Blood executable with its working directory set to the requested database. The BV04 protocol uses private stdin/stdout pipes with one request in flight, 64-bit little-endian frame lengths, UTF-8 identifiers, float32 vectors and float64 distances. The maximum frame payload is 64 MiB. The client serializes calls and never automatically retries writes. The worker owns the directory lock, journal and indexes.
 
 ## Agent memory
 
@@ -28,7 +28,7 @@ Accept fixed-size vectors in named collections. Filter by namespace and exclude 
 
 ## Persistence
 
-The current [DiskStore](../engine/README.md#disk-storage) locks one directory, syncs one record per write and replays a binary journal at startup. A manual checkpoint atomically replaces the journal with live records. Immutable segments and batched commits in the target design remain future work.
+The current [DiskStore](../engine/README.md#disk-storage) locks one directory, syncs once per write call, commits each batch insert as one journal frame and replays a binary journal at startup. A manual checkpoint atomically replaces the journal with live records. Immutable segments in the target design remain future work.
 
 ## Scaling decisions
 

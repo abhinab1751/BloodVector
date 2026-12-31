@@ -140,8 +140,9 @@ def prepare(args, root, stack):
         db.create_collection("bench", d)
 
         def add(start, block):
-            for i, x in enumerate(block, start):
-                db.insert("bench", str(i), x.tolist())
+            rows = [(str(i), x) for i, x in enumerate(block.tolist(), start)]
+            for i in range(0, len(rows), args.batch):
+                db.insert_many("bench", rows[i:i + args.batch])
 
         def search(q, ef):
             return [int(h.record_id) for h in db.search("bench", q.tolist(), K, ef_search=ef)]
@@ -216,6 +217,7 @@ def benchmark(a, root):
         if a.backend == "bloodvector":
             if db.count("bench") != a.rows:
                 raise ValueError("incomplete ingestion")
+            output["batch"] = a.batch
             output["wal_bytes"] = (root / "vectors.wal").stat().st_size
             record("exact", lambda q: search(q, None))
             if not a.exact_only:
@@ -238,6 +240,7 @@ def main():
     parser.add_argument("--backend", choices=["bloodvector", "faiss", "chroma", "qdrant"], default="bloodvector")
     parser.add_argument("--rows", type=int, default=10000)
     parser.add_argument("--dim", type=int, default=384)
+    parser.add_argument("--batch", type=int, default=1000, help="bloodvector rows per disk sync")
     parser.add_argument("--queries", type=int, default=200)
     parser.add_argument("--clients", type=int, nargs="+", default=[1])
     parser.add_argument("--seed", type=int, default=7919)
@@ -259,7 +262,7 @@ def main():
         args.rows, args.dim = args.corpus.shape
         args.queries = len(args.held_out)
         args.mode, args.seed = "local", None
-    if args.rows < K or min(args.dim, args.queries, *args.clients, *args.ef) <= 0:
+    if args.rows < K or min(args.dim, args.queries, args.batch, *args.clients, *args.ef) <= 0:
         parser.error("need at least 10 rows and positive parameters")
     if args.backend == "bloodvector" and not args.exact_only and max(K, *args.ef) >= args.rows:
         parser.error("ef must be below row count to exercise graph search")

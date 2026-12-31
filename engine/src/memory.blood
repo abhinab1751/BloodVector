@@ -134,17 +134,6 @@ priv fn replay_memory(mut db: Store, op: u8, mut r: std.bytes.Reader) fails { Jo
     }
 }
 
-priv fn persist_memory(mut db: DiskStore, payload: [u8])
-    needs { std.sys.Fs } fails { JournalError, StoreError, std.sys.IoError }
-{
-    let bytes = seal(db.next, payload)
-    db.uncertain = true
-    append_record(db.path, bytes)?
-    apply_record(mut db.memory, payload)?
-    db.next = db.next + 1
-    db.uncertain = false
-}
-
 @derive(Copy)
 priv struct RankedMemory { index: u64, score: f64, distance: f64 }
 
@@ -236,7 +225,7 @@ priv fn memory_request(mut db: DiskStore, op: u8, mut r: std.bytes.Reader)
         payload.push(18)
         put_text(mut payload, scope)
         put_text(mut payload, id)
-        persist_memory(mut db, payload)?
+        persist(mut db, payload)?
         return out
     }
     let item = memory_from(mut r)?
@@ -252,7 +241,7 @@ priv fn memory_request(mut db: DiskStore, op: u8, mut r: std.bytes.Reader)
             }
         }
     }
-    persist_memory(mut db, memory_payload(scope, item))?
+    persist(mut db, memory_payload(scope, item))?
     out.push_bytes(item.id)
     out
 }

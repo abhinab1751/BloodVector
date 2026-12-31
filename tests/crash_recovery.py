@@ -25,6 +25,10 @@ priv fn run_probe() -> u8 needs { std.sys.Fs } fails { std.sys.IoError, StoreErr
         db.checkpoint(0)?
         db.update("docs", "keep", [-5.0, 6.0])?
         db.delete("docs", "remove")?
+        db.insert_many("docs", [
+            Record { id: "batch-1", values: [1.0f32, 1.0].to_vec() },
+            Record { id: "batch-2", values: [2.0f32, 1.0].to_vec() },
+        ])?
         std.sys.Fs.write("ready", Vec.new<u8>())?
         loop {
             if std.sys.Fs.exists("stop")? { break }
@@ -32,10 +36,11 @@ priv fn run_probe() -> u8 needs { std.sys.Fs } fails { std.sys.IoError, StoreErr
     } else {
         let db = DiskStore.open("data")?
         defer DiskStore.close(move db)
-        assert db.count("docs")? == 1
+        assert db.count("docs")? == 3
         assert db.get("docs", "keep")?[0] == -5.0
+        assert db.get("docs", "batch-2")?[0] == 2.0
         db.insert("docs", "remove", [7.0, 8.0])?
-        assert db.count("docs")? == 2
+        assert db.count("docs")? == 4
     }
     0u8
 }
@@ -65,7 +70,7 @@ def main():
         if writer.returncode != -signal.SIGKILL:
             raise RuntimeError("Writer exited before the crash probe")
         subprocess.run([binary], cwd=root, timeout=10, check=True)
-        print("Reopened after SIGKILL and verified checkpoint, update, deletion and reinsertion.")
+        print("Reopened after SIGKILL and verified checkpoint, update, deletion, batch and reinsertion.")
 
 
 if __name__ == "__main__":

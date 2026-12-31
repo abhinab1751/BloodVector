@@ -28,7 +28,7 @@ python3 benchmarks/scale.py --rows 100000 --queries 100
 python3 benchmarks/scale.py --rows 1000000 --queries 20 --exact-only
 ```
 
-One million 384-dimensional float32 vectors alone require 1.536 GB plus the Blood process, index and client allocations. Each vector gets a synced journal record. Check available RAM and temporary storage before scaling. The million-row example measures exact scans only. Twenty samples cannot establish reliable tail latency.
+One million 384-dimensional float32 vectors alone require 1.536 GB plus the Blood process, index and client allocations. Vectors load through `insert_many` with 1,000 per disk sync. Change this with `--batch`; `--batch 1` syncs each vector separately, as the saved baselines did. Check available RAM and temporary storage before scaling. The million-row example measures exact scans only. Twenty samples cannot establish reliable tail latency.
 
 ## Test your own embeddings
 

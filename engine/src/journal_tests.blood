@@ -31,3 +31,22 @@ test "journal detects invalid magic, lengths, sequence and payload damage" {
     gap.push_bytes(frame(1, CREATE, "docs", "", 1, Vec.new<f32>()))
     assert corrupt(gap)?
 }
+
+test "journal keeps a batch only when every byte arrived and is intact" {
+    let data = header()
+    data.push_bytes(frame(0, CREATE, "docs", "", 1, Vec.new<f32>()))
+    let end = data.len()
+    let records = [Record { id: "a", values: [3.0f32].to_vec() }, Record { id: "猫", values: [-7.0f32].to_vec() }]
+    data.push_bytes(seal(1, batch_payload("docs", records)))
+    for offset in end..data.len() {
+        let state = recover(data[..offset])?
+        assert state.valid == end && state.next == 1
+        assert state.store.count("docs")? == 0
+        let copy = data.clone()
+        copy[offset] = copy[offset] ^ 1u8
+        assert corrupt(copy)?
+    }
+    let state = recover(data)?
+    assert state.next == 2 && state.store.count("docs")? == 2
+    assert state.store.get("docs", "猫")?[0] == -7.0
+}
