@@ -68,7 +68,7 @@ test "save a vector" {
         defer DiskStore.close(move db)
         db.create_collection("docs", 2u32)?
         db.insert("docs", "east", [1.0, 0.0])?
-        db.checkpoint()?
+        db.checkpoint(0)?
     }
 }
 ```
@@ -77,7 +77,7 @@ test "save a vector" {
 - **Commit** — Each successful mutation validates inputs, writes a frame to `vectors.wal`, requests a stable sync, then updates memory. After an I/O error, close and reopen before retrying. A write that returned an error may already be present.
 - **Format** — The file starts with ASCII BVW1. Each frame contains a u64 sequence starting at zero, u64 payload length, CRC32 of those fields, payload and CRC32 of payload. Integers and f32 bits use little-endian order. Payloads contain a one-byte operation and u64-length-prefixed UTF-8 collection name, then a u32 dimension for create or length-prefixed ID for row operations. Inserts and updates end with raw f32 components. Memory operations use a scope string in place of a collection name. Opcode 16 stores an ID, text, creation and expiry timestamps in milliseconds, importance, string metadata and f32 components. Opcode 18 deletes by scoped ID. Older readers cannot replay these new frames.
 - **Recovery** — Replay checks sequence, checksums, record structure and collection rules. An incomplete final frame is truncated. Complete checksum failures stop open. Missing files and loss of whole trailing frames cannot be detected from the journal alone. Keep independent backups.
-- **Checkpoint** — Call `checkpoint()` explicitly to rewrite only live data and restart numbering. The default filesystem layer writes a sibling file and atomically replaces the journal. Recovery reads the entire journal into memory. Checkpointing also builds a complete buffer and needs spare disk space. No automated compaction, multi-operation transactions or encryption.
+- **Checkpoint** — Call `checkpoint(now)` explicitly to rewrite only live data and restart numbering. Memories that expired at or before `now`, in Unix milliseconds, are removed from RAM and the journal. Pass zero to keep them. The default filesystem layer writes a sibling file and atomically replaces the journal. Recovery reads the entire journal into memory. Checkpointing also builds a complete buffer and needs spare disk space. No automated compaction, multi-operation transactions or encryption.
 
 From the repository root run `python3 tests/crash_recovery.py` on Linux or macOS. It builds a temporary Blood program, kills the writer after acknowledged writes, then checks recovery in a new process. This tests process failure, not physical power loss.
 

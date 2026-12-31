@@ -6,7 +6,7 @@ A local vector database project for AI agents, with a Blood engine and a Python 
 
 ## Agent memory
 
-[AgentMemory](docs/agent-memory.md) stores text, vectors and metadata in the Blood journal. Recall is scoped by agent, user and model. Try the offline demo or supply an embedding function for semantic retrieval. Rebuild the worker when upgrading to the BV02 protocol.
+[AgentMemory](docs/agent-memory.md) stores text, vectors and metadata in the Blood journal. Recall is scoped by agent, user and model. Try the offline demo or supply an embedding function for semantic retrieval. Rebuild the worker when upgrading to the BV03 protocol.
 
 ## Run the Python SDK
 
@@ -43,4 +43,4 @@ See the [scalability suite](benchmarks/README.md) and [Linux measurements](bench
 | [benchmarks](benchmarks) | Performance and correctness experiments |
 | [docs](docs/architecture.md) | System design and scaling decisions |
 
-Run checks before submitting changes. Keep generated databases under `data/` and use synthetic records in examples.
+Run checks before submitting changes. GitHub Actions runs the [same checks](.github/workflows/tests.yml) on every pull request and every push to main. Keep generated databases under `data/` and use synthetic records in examples.

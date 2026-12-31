@@ -119,8 +119,11 @@ pub fn DiskStore.search(db: DiskStore, name: str, query: [f32], k: u64)
 }
 
 /// Atomically replace the log with a replayable snapshot of live rows.
-pub fn DiskStore.checkpoint(mut db: DiskStore) needs { std.sys.Fs } fails { JournalError, std.sys.IoError } {
+/// Memories that expired at or before now, in Unix milliseconds, are removed
+/// from memory and disk. Pass zero to keep them.
+pub fn DiskStore.checkpoint(mut db: DiskStore, now: u64) needs { std.sys.Fs } fails { JournalError, std.sys.IoError } {
     ready(db)?
+    purge_memories(mut db.memory, now)
     let data = header()
     let names = db.memory.collections.keys_view()
     let collections = db.memory.collections.values_view()

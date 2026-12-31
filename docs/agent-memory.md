@@ -1,6 +1,6 @@
 # Agent memory
 
-Run `python3 scripts/build_worker.py` after upgrading, then `python3 -m pip install -e ./sdk/python` and `python3 examples/agent_memory.py`. The BV02 client rejects older workers. Back up any existing data before upgrading. The current reader accepts earlier vector records. Older binaries cannot replay memory records.
+Run `python3 scripts/build_worker.py` after upgrading, then `python3 -m pip install -e ./sdk/python` and `python3 examples/agent_memory.py`. The BV03 client rejects older workers. Back up any existing data before upgrading. The current reader accepts earlier vector records. Older binaries cannot replay memory records.
 
 ## Share one worker
 
@@ -44,5 +44,6 @@ Use a distinct model ID for each provider, revision and preprocessing scheme. Sw
 - Metadata keys and values are strings. All specified filters must match exactly. Expired memories are excluded before ranking. TTL values are positive seconds. Returned times are Unix seconds with millisecond precision.
 - Score is 0.80 × (1 − cosine distance / 2) + 0.15 × importance + 0.05 / (1 + age in days / 7). Importance ranges from zero to one and defaults to 0.5. Higher scores win. Equal scores sort by ID. There is no relevance threshold, so a weak match can appear.
 - Recall scans the scoped bucket and keeps the best K eligible rows in a bounded heap, then sorts those results. It does not use HNSW. This version favors small local histories. Raw vector collection operations remain separate.
-- Forget returns true for a removed ID and false for an absent ID. TTL hides records without removing their bytes. Explicitly forgotten rows disappear from the current journal on the next checkpoint. Neither operation promises secure erasure.
+- Forget returns true for a removed ID and false for an absent ID. Expired memories are hidden from recall at once. Expired and forgotten memories leave the journal at the next `checkpoint()`, called on either AgentMemory or BloodVector. It covers every scope in the database and cannot be undone. Nothing runs it automatically, so call it periodically if you use TTLs. Neither operation promises secure erasure.
+- Expiry follows the system clock. To substitute another, pass `clock` to BloodVector, or to an AgentMemory that opens its own path. Scopes sharing a database share its clock.
 - Agent and user IDs provide logical separation within a trusted application. They are caller-supplied, not authentication. Text and metadata are stored unencrypted. Use synthetic data for testing.

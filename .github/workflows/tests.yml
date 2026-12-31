@@ -1,0 +1,80 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # When upgrading Blood, change all three. The commit is the one the release tag
+  # points to; the SHA-256 is of tools/install/install.sh at that commit.
+  BLOOD_VERSION: 0.0.28
+  BLOOD_COMMIT: c3b7430d145ebedb7248e0b92a86780d14c8c211
+  BLOOD_INSTALLER_SHA256: 29e42b571c5a519500dd65a94a285d20ade25f9a953f78c935f139309b526251
+
+jobs:
+  test:
+    name: Engine and Python ${{ matrix.python }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+
+      # The installer checks the compiler archive against the release's checksums.
+      - name: Install Blood
+        run: |
+          installer="$RUNNER_TEMP/install-blood.sh"
+          curl -fsSL --retry 3 -o "$installer" \
+            "https://raw.githubusercontent.com/anomalyco/blood/$BLOOD_COMMIT/tools/install/install.sh"
+          echo "$BLOOD_INSTALLER_SHA256  $installer" | sha256sum --check
+          sh "$installer" --version "$BLOOD_VERSION"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Check and lint the engine
+        working-directory: engine
+        run: |
+          blood check
+          blood lint
+
+      - name: Engine tests
+        working-directory: engine
+        run: blood test
+
+      - name: Build the worker
+        run: python scripts/build_worker.py
+
+      - name: Install Python packages
+        run: python -m pip install -e ./sdk/python -r benchmarks/requirements.txt
+
+      - name: Python tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Crash recovery test
+        run: python tests/crash_recovery.py
+
+      - name: Benchmark logic tests
+        run: python benchmarks/test_scale.py
+
+      - name: Examples
+        run: |
+          python examples/python_sdk.py
+          python examples/agent_memory.py
+          python examples/inspect_fixture.py

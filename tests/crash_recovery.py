@@ -22,7 +22,7 @@ priv fn run_probe() -> u8 needs { std.sys.Fs } fails { std.sys.IoError, StoreErr
         db.create_collection("docs", 2u32)?
         db.insert("docs", "keep", [1.0, 2.0])?
         db.insert("docs", "remove", [3.0, 4.0])?
-        db.checkpoint()?
+        db.checkpoint(0)?
         db.update("docs", "keep", [-5.0, 6.0])?
         db.delete("docs", "remove")?
         std.sys.Fs.write("ready", Vec.new<u8>())?

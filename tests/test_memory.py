@@ -13,12 +13,15 @@ class MemoryTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.path = directory.name
-        self.db = BloodVector(self.path)
-        self.addCleanup(self.db.close)
         self.now = 1000.0
+        self.db = self.open()
+        self.addCleanup(self.db.close)
+
+    def open(self):
+        return BloodVector(self.path, clock=lambda: self.now)
 
     def memory(self, agent="assistant", user="alex", **kwargs):
-        return AgentMemory(agent, user, db=self.db, clock=lambda: self.now, **kwargs)
+        return AgentMemory(agent, user, db=self.db, **kwargs)
 
     def test_isolation_and_forget(self):
         first = self.memory("a:b", "c")
@@ -41,8 +44,8 @@ class MemoryTests(unittest.TestCase):
         m.forget(old)
         m.remember("new")
         self.db.close()
-        with BloodVector(self.path) as db:
-            with AgentMemory("assistant", "alex", db=db, clock=lambda: self.now) as reopened:
+        with self.open() as db:
+            with AgentMemory("assistant", "alex", db=db) as reopened:
                 hits = reopened.recall("coffee")
                 self.assertEqual([h.text for h in hits], ["猫\ncoffee", "new"])
                 self.assertEqual(hits[0].memory_id, key)
@@ -50,6 +53,36 @@ class MemoryTests(unittest.TestCase):
                 self.assertEqual(hits[0].metadata, {"place": "東京"})
                 self.assertEqual(hits[0].importance, 0.9)
             self.assertEqual(db.get("assistant", "id"), [1])
+
+    def test_checkpoint_removes_expired_memories_from_disk(self):
+        wal = Path(self.path, "vectors.wal")
+        m = self.memory()
+        abandoned = self.memory(user="gone")
+        dead = [m.remember(f"expired secret {i}", ttl_seconds=2) for i in range(20)]
+        dead_abandoned = abandoned.remember("abandoned secret", ttl_seconds=2)
+        later = m.remember("later", ttl_seconds=2.001)
+        forever = m.remember("forever")
+        self.now += 1.999
+        self.db.checkpoint()
+        self.assertEqual(wal.read_bytes().count(b"secret"), 21)  # Not due yet
+        before = wal.stat().st_size
+        self.now += 0.001
+        self.assertEqual(len(m.recall("secret", top_k=50)), 2)
+        m.checkpoint()
+        self.assertNotIn(b"secret", wal.read_bytes())
+        self.assertLess(wal.stat().st_size, before / 5)
+        self.assertFalse(m.forget(dead[0]))  # Gone from the running worker too
+        self.assertFalse(abandoned.forget(dead_abandoned))
+        self.assertEqual(abandoned.recall("secret"), [])
+        after = m.remember("after")
+        self.db.close()
+        with self.open() as db:
+            reopened = AgentMemory("assistant", "alex", db=db)
+            self.assertEqual({h.memory_id for h in reopened.recall("x", top_k=50)}, {later, forever, after})
+
+    def test_shared_database_owns_the_clock(self):
+        with self.assertRaises(ValueError):
+            self.memory(clock=lambda: 0.0)
 
     def test_dedup_expiration_and_filter_before_limit(self):
         m = self.memory()
