@@ -1,0 +1,49 @@
+namespace bloodvector
+
+test "dot product preserves signs" {
+    assert (dot_product([1.0, -2.0], [3.0, 4.0]) ?? 0.0) == -5.0
+}
+
+test "Euclidean distance accepts the origin and is symmetric" {
+    let a: [f32; 2] = [0.0, 0.0]
+    let b: [f32; 2] = [-3.0, 4.0]
+    assert (euclidean_distance(a, b) ?? -1.0) == 5.0
+    assert (euclidean_distance(b, a) ?? -1.0) == 5.0
+    assert (euclidean_distance(b, b) ?? -1.0) == 0.0
+    assert (dot_product(a, b) ?? -1.0) == 0.0
+}
+
+test "cosine distances agree with the Python fixture" {
+    let q: [f32; 3] = [1.0, 0.0, 0.0]
+    assert (cosine_distance(q, [2.0, 0.0, 0.0]) ?? -1.0) == 0.0
+    assert (cosine_distance(q, [0.0, 1.0, 0.0]) ?? -1.0) == 1.0
+    assert (cosine_distance(q, [-1.0, 0.0, 0.0]) ?? -1.0) == 2.0
+}
+
+test "cosine similarity accounts for both magnitudes" {
+    let s = cosine_similarity([3.0, 4.0], [0.0, 2.0]) ?? -1.0
+    assert s > 0.79999999 && s < 0.80000001
+}
+
+test "a zero norm is undefined for cosine" {
+    assert (cosine_similarity([0.0], [1.0]) ?? 2.0) == 2.0
+    assert (cosine_distance([1.0], [0.0]) ?? 3.0) == 3.0
+}
+
+test "empty and unequal inputs fail before scoring" {
+    let empty = Vec.new<f32>()
+    assert (dot_product(empty, empty) ?? 9.0) == 9.0
+    assert (euclidean_distance([1.0, 2.0], [1.0]) ?? -1.0) == -1.0
+}
+
+test "reject infinity and NaN in either operand" {
+    let inf = std.f32.from_bits(0x7f800000u32)
+    let nan = std.f32.from_bits(0x7fc00000u32)
+    assert (dot_product([inf], [1.0]) ?? 7.0) == 7.0
+    assert (cosine_distance([1.0], [nan]) ?? 3.0) == 3.0
+}
+
+test "widen before squaring large and small components" {
+    assert (cosine_similarity([1.0e30], [1.0e-30]) ?? 0.0) > 0.999999
+    assert (dot_product([1.0e30], [1.0e30]) ?? 0.0) > 1.0e59
+}

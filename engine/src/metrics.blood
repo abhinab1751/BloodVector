@@ -1,0 +1,61 @@
+namespace bloodvector
+
+@derive(Copy, Eq, Show)
+pub enum VectorError { Empty, DimensionMismatch, NonFinite, ZeroNorm }
+
+@derive(Copy)
+priv enum Metric { Dot, Euclidean, Cosine }
+
+/// Widen before multiplying or subtracting so even extreme f32 inputs fit.
+priv fn score(a: [f32], b: [f32], metric: Metric) -> f64 fails { VectorError } {
+    if a.len() != b.len() { fail .DimensionMismatch }
+    if a.len() == 0 { fail .Empty }
+    let total: f64 = 0.0
+    let aa: f64 = 0.0
+    let bb: f64 = 0.0
+    for i in 0..a.len() {
+        let x = a[i].to_f64()
+        let y = b[i].to_f64()
+        if !std.f64.is_finite(x) || !std.f64.is_finite(y) { fail .NonFinite }
+        match metric {
+            .Dot => { total = total + x * y },
+            .Euclidean => {
+                let delta = x - y
+                total = total + delta * delta
+            },
+            .Cosine => {
+                total = total + x * y
+                aa = aa + x * x
+                bb = bb + y * y
+            },
+        }
+    }
+    match metric {
+        .Dot => total,
+        .Euclidean => std.f64.sqrt(total),
+        .Cosine => {
+            if aa == 0.0 || bb == 0.0 { fail .ZeroNorm }
+            let value = total / std.f64.sqrt(aa * bb)
+            if value > 1.0 { return 1.0 }
+            if value < -1.0 { return -1.0 }
+            value
+        },
+    }
+}
+
+pub fn dot_product(a: [f32], b: [f32]) -> f64 fails { VectorError } {
+    score(a, b, .Dot)?
+}
+
+pub fn euclidean_distance(a: [f32], b: [f32]) -> f64 fails { VectorError } {
+    score(a, b, .Euclidean)?
+}
+
+pub fn cosine_similarity(a: [f32], b: [f32]) -> f64 fails { VectorError } {
+    score(a, b, .Cosine)?
+}
+
+/// Sort ascending to match the Python search contract.
+pub fn cosine_distance(a: [f32], b: [f32]) -> f64 fails { VectorError } {
+    1.0 - cosine_similarity(a, b)?
+}
