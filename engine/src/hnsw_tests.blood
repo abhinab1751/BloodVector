@@ -130,7 +130,7 @@ test "disk HNSW survives checkpoint in memory and rebuilds after reopening" {
             db.insert("docs", "b", [0.0, 1.0])?
             db.insert("docs", "c", [-1.0, 0.0])?
             db.build_hnsw("docs", HnswConfig {})?
-            db.checkpoint()?
+            db.checkpoint(0)?
             assert db.has_hnsw("docs")?
             assert db.search_hnsw("docs", [1.0, 0.0], 1, 2)?[0].record_id == "a"
         }

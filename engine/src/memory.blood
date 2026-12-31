@@ -71,6 +71,30 @@ priv fn memory_payload(scope: str, item: Memory) -> Vec<u8> {
     payload
 }
 
+// now is in milliseconds. Zero expiry means the memory never expires.
+priv fn expired(item: Memory, now: u64) -> bool {
+    item.expires != 0 && item.expires <= now
+}
+
+// Drop expired rows in every scope, including scopes no agent opens again.
+// Recall relies on empty scopes being removed.
+priv fn purge_memories(mut db: Store, now: u64) {
+    let empty = Vec.new<str>()
+    for i in 0..db.memories.len() {
+        db.memories.with_value_mut(i) { rows =>
+            let kept: u64 = 0
+            for j in 0..rows.len() {
+                if expired(rows[j], now) { continue }
+                if kept != j { rows.swap(kept, j) }
+                kept = kept + 1
+            }
+            rows.truncate(kept)
+        }
+        if db.memories.values_view()[i].len() == 0 { empty.push(db.memories.keys_view()[i].clone()) }
+    }
+    for scope in empty { let _ = db.memories.remove(scope) }
+}
+
 priv fn checkpoint_memories(db: Store, mut out: Vec<u8>, mut seq: u64) {
     let keys = db.memories.keys_view()
     let buckets = db.memories.values_view()
@@ -169,7 +193,7 @@ priv fn recall_memories(db: Store, scope: str, mut r: std.bytes.Reader)
     if k == 0 { return out }
     let ranked = Vec.new<RankedMemory>()
     for i in 0..rows.len() {
-        if rows[i].expires != 0 && rows[i].expires <= now { continue }
+        if expired(rows[i], now) { continue }
         if !matches(rows[i].tags, filters) { continue }
         let distance = cosine_distance(query, rows[i].vector)?
         let age = if now > rows[i].created { now - rows[i].created } else { 0u64 }
@@ -220,7 +244,7 @@ priv fn memory_request(mut db: DiskStore, op: u8, mut r: std.bytes.Reader)
         if rows[0].vector.len() != item.vector.len() { fail StoreError.DimensionMismatch }
         for existing in rows {
             if existing.id == item.id { fail StoreError.RecordExists }
-            if existing.expires != 0 && existing.expires <= item.created { continue }
+            if expired(existing, item.created) { continue }
             if existing.text == item.text && existing.tags.len() == item.tags.len() &&
                 matches(existing.tags, item.tags) {
                 out.push_bytes(existing.id)
