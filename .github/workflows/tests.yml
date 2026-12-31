@@ -78,3 +78,12 @@ jobs:
           python examples/python_sdk.py
           python examples/agent_memory.py
           python examples/inspect_fixture.py
+
+      # Installed last, so the steps above prove the SDK works without it.
+      - name: Local embedding model
+        env:
+          BLOODVECTOR_TEST_MODEL: "1"
+        run: |
+          python -m pip install -e './sdk/python[semantic]'
+          python -m unittest tests/test_embedding.py -v
+          python examples/semantic_memory.py

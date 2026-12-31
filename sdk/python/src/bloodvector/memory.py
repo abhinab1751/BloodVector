@@ -74,6 +74,8 @@ class AgentMemory:
                  model_id: str | None = None, clock: Callable[[], float] | None = None):
         if db is not None and path is not None:
             raise ValueError("provide either db or path")
+        if model_id is None:
+            model_id = getattr(embed, "model_id", None)
         if embed is None:
             if model_id is not None:
                 raise ValueError("custom model_id requires an embedding callable")

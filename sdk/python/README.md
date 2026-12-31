@@ -1,6 +1,6 @@
 # BloodVector Python SDK
 
-The Python client requires a local Blood executable. It uses the standard library at runtime. Build from the repository root with Blood 0.0.28, Python 3.10+ and a native compiler.
+The Python client requires a local Blood executable. It uses the standard library at runtime, except for the optional [local embedding model](../../docs/agent-memory.md#ready-made-local-model). Build from the repository root with Blood 0.0.28, Python 3.10+ and a native compiler.
 
 ```sh
 python3 scripts/build_worker.py
