@@ -1,0 +1,132 @@
+name: Wheels
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macos-arm64, runner: macos-15 }
+          - { name: linux-x86_64, runner: ubuntu-24.04 }
+          - { name: linux-arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Install Blood
+        uses: ./.github/actions/install-blood
+
+      - name: Build the wheel
+        run: |
+          python -m pip install wheel twine
+          python scripts/build_wheel.py
+          python -m twine check --strict dist/*
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheel-${{ matrix.name }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  # These machines never install Blood, and the tests run away from the checkout,
+  # so they can only pass with the worker inside the wheel.
+  install:
+    name: Install ${{ matrix.name }}, Python ${{ matrix.python }}
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [macos-arm64, linux-x86_64, linux-arm64]
+        python: ["3.10", "3.15"]
+        include:
+          - { name: macos-arm64, runner: macos-15 }
+          - { name: linux-x86_64, runner: ubuntu-24.04 }
+          - { name: linux-arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wheel-${{ matrix.name }}
+          path: dist
+
+      - name: Install the wheel and run the tests
+        run: |
+          if command -v blood; then echo "Blood must not be installed here"; exit 1; fi
+          python -m pip install dist/*.whl
+          cp -R tests examples "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          python -m unittest discover -s tests -v
+          python examples/python_sdk.py
+          python examples/agent_memory.py
+
+      # AlmaLinux 9 has glibc 2.34, the oldest version the wheel claims to support.
+      - name: Run on the oldest supported Linux
+        if: runner.os == 'Linux' && matrix.python == '3.10'
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" almalinux:9 sh -ec '
+            dnf install -y -q python3.12 python3.12-pip
+            python3.12 -m pip install /repo/dist/*.whl
+            cp -R /repo/tests /repo/examples /tmp
+            cd /tmp
+            python3.12 -m unittest discover -s tests
+            python3.12 examples/python_sdk.py
+          '
+
+  # Runs only when a version tag is pushed. PyPI rejects it until the project
+  # trusts this workflow, see docs/releasing.md.
+  publish:
+    name: Publish to PyPI
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: install
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check that the tag matches the package version
+        run: grep -qxF "version = \"${GITHUB_REF_NAME#v}\"" sdk/python/pyproject.toml
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: wheel-*
+          merge-multiple: true
+          path: dist
+
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

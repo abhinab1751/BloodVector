@@ -1,0 +1,21 @@
+name: Install Blood
+description: Install the pinned Blood compiler and add it to PATH
+
+runs:
+  using: composite
+  steps:
+    # The installer checks the compiler archive against the release's checksums.
+    - shell: bash
+      env:
+        # When upgrading Blood, change all three. The commit is the one the release tag
+        # points to; the SHA-256 is of tools/install/install.sh at that commit.
+        BLOOD_VERSION: 0.0.28
+        BLOOD_COMMIT: c3b7430d145ebedb7248e0b92a86780d14c8c211
+        BLOOD_INSTALLER_SHA256: 29e42b571c5a519500dd65a94a285d20ade25f9a953f78c935f139309b526251
+      run: |
+        installer="$RUNNER_TEMP/install-blood.sh"
+        curl -fsSL --retry 3 -o "$installer" \
+          "https://raw.githubusercontent.com/anomalyco/blood/$BLOOD_COMMIT/tools/install/install.sh"
+        echo "$BLOOD_INSTALLER_SHA256  $installer" | shasum -a 256 --check
+        sh "$installer" --version "$BLOOD_VERSION"
+        echo "$HOME/.blood/bin" >> "$GITHUB_PATH"

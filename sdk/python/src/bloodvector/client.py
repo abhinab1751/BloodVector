@@ -72,9 +72,15 @@ def _worker_path(worker):
     if configured:
         return Path(configured).expanduser().resolve()
     source = Path(__file__).resolve()
+    bundled = source.parent / "_worker" / "bloodvector-worker"
+    if bundled.is_file():
+        return bundled
     if len(source.parents) > 4 and source.parents[3].name == "sdk":
         return source.parents[4] / "build" / "bloodvector-worker"
-    raise WorkerError("Set BLOODVECTOR_WORKER to the compiled worker path")
+    raise WorkerError(
+        "This install has no worker for your platform. Install a prebuilt wheel, "
+        "or build a worker and set BLOODVECTOR_WORKER to its path."
+    )
 
 
 class BloodVector:

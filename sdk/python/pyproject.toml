@@ -1,15 +1,25 @@
 [build-system]
-requires = ["setuptools>=64"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "bloodvector"
-version = "0.0.1.dev0"
-description = "Development SDK for BloodVector"
+version = "0.1.0"
+description = "Local vector database and memory for AI agents"
+readme = "README.md"
+license = "MIT"
+authors = [{ name = "Abhinaba Dey" }]
 requires-python = ">=3.10"
+
+[project.urls]
+Repository = "https://github.com/abhinab1751/BloodVector"
 
 [project.optional-dependencies]
 semantic = ["model2vec>=0.13,<0.14", "huggingface-hub>=1.0,<3"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+# Only present in wheels built by scripts/build_wheel.py.
+[tool.setuptools.package-data]
+bloodvector = ["_worker/*"]

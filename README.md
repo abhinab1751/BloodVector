@@ -8,7 +8,17 @@ A local vector database project for AI agents, with a Blood engine and a Python 
 
 [AgentMemory](docs/agent-memory.md) stores text, vectors and metadata in the Blood journal. Recall is scoped by agent, user and model. Try the offline demo, install the [ready-made local model](docs/agent-memory.md#ready-made-local-model) for recall by meaning, or supply your own embedding function. Rebuild the worker when upgrading to the BV03 protocol.
 
-## Run the Python SDK
+## Install a prebuilt package
+
+Each successful [Wheels run](https://github.com/abhinab1751/BloodVector/actions/workflows/wheels.yml) has a package for Apple silicon Macs and one each for x86-64 and arm64 Linux. Sign in to GitHub, open a run, download the one for your computer and unzip it. The worker is inside, so you need Python 3.10+ and no Blood compiler.
+
+```sh
+python3 -m pip install ./bloodvector-*.whl
+```
+
+BloodVector is not on PyPI yet. [Releasing](docs/releasing.md) describes how to publish it. See the [supported systems](sdk/python/README.md).
+
+## Build from source
 
 From the repository root, use Python 3.10+, a virtual environment and Blood 0.0.28 with a native toolchain. Rebuild the worker after pulling engine changes.
 
@@ -44,3 +54,7 @@ See the [scalability suite](benchmarks/README.md) and [Linux measurements](bench
 | [docs](docs/architecture.md) | System design and scaling decisions |
 
 Run checks before submitting changes. GitHub Actions runs the [same checks](.github/workflows/tests.yml) on every pull request and every push to main. Keep generated databases under `data/` and use synthetic records in examples.
+
+## Licence
+
+BloodVector is available under the [MIT License](LICENSE).

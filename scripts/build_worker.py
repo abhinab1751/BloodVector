@@ -3,18 +3,23 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+ROOT = Path(__file__).resolve().parents[1]
 
-def main():
-    root = Path(__file__).resolve().parents[1]
-    output = root / "build" / "bloodvector-worker"
+
+def build(output, env=None):
     output.parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         binary = Path(tmp) / output.name
         subprocess.run(
             ["blood", "build", "worker.main", "--release", "-o", str(binary)],
-            cwd=root / "engine", check=True,
+            cwd=ROOT / "engine", check=True, env=env,
         )
         binary.replace(output)
+
+
+def main():
+    output = ROOT / "build" / "bloodvector-worker"
+    build(output)
     print(f"Built {output}")
 
 

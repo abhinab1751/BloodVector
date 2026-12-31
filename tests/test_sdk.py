@@ -1,5 +1,4 @@
 """Integration tests against a compiled worker. Build with scripts/build_worker.py."""
-import os
 from pathlib import Path
 import sys
 import tempfile
@@ -13,12 +12,6 @@ from bloodvector import BloodVector, BloodVectorError, WorkerError
 
 
 class SDKTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        worker = Path(os.environ.get("BLOODVECTOR_WORKER", ROOT / "build/bloodvector-worker"))
-        if not worker.is_file():
-            raise RuntimeError("Run python scripts/build_worker.py before integration tests")
-
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="vector test ")
         self.addCleanup(tmp.cleanup)
