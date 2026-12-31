@@ -32,7 +32,7 @@ test "disk writes survive reopen and checkpoint" {
             assert db.get("docs", "a")?[0] == -1.5
             db.create_collection("temp", 3u32)?
             let before = std.sys.Fs.read("$dir/vectors.wal")?
-            db.checkpoint()?
+            db.checkpoint(0)?
             assert std.sys.Fs.read("$dir/vectors.wal")?.len() < before.len()
             db.insert("docs", "b", [1.0, 0.0])?
         }

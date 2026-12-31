@@ -45,3 +45,34 @@ test "memory deletion frame is scoped and does not resurrect after checkpoint" {
     assert !reopened.store.memories.contains("one")
     assert reopened.store.memories.contains("two")
 }
+
+test "purging drops only expired memories and empty scopes" {
+    let db = Store.new()
+    let expiries: [u64] = [20, 0, 10, 21, 20]
+    let ids = ["a", "b", "c", "d", "e"]
+    let rows = Vec.new<Memory>()
+    for i in 0..ids.len() {
+        let vector = Vec.new<f32>()
+        vector.push(1.0)
+        rows.push(Memory {
+            id: ids[i].clone(), text: "test", created: 1, expires: expiries[i],
+            importance: 0.5, tags: Map.new<str, str>(), vector,
+        })
+    }
+    let dead = Vec.new<Memory>()
+    dead.push(rows[0].clone())
+    db.memories.insert("dead", move dead)
+    db.memories.insert("mixed", move rows)
+    purge_memories(mut db, 0)
+    assert db.memories.values_view()[0].len() == 1
+    assert db.memories.values_view()[1].len() == 5
+    purge_memories(mut db, 20)
+    assert !db.memories.contains("dead")
+    assert db.memories.len() == 1
+    let snapshot = header()
+    let seq: u64 = 0
+    checkpoint_memories(db, mut snapshot, mut seq)
+    assert seq == 2
+    let _ = memory_index(db, "mixed", "b")?
+    let _ = memory_index(db, "mixed", "d")?
+}

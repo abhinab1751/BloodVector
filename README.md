@@ -6,7 +6,7 @@ A local vector database project for AI agents, with a Blood engine and a Python 
 
 ## Agent memory
 
-[AgentMemory](docs/agent-memory.md) stores text, vectors and metadata in the Blood journal. Recall is scoped by agent, user and model. Try the offline demo or supply an embedding function for semantic retrieval. Rebuild the worker when upgrading to the BV02 protocol.
+[AgentMemory](docs/agent-memory.md) stores text, vectors and metadata in the Blood journal. Recall is scoped by agent, user and model. Try the offline demo or supply an embedding function for semantic retrieval. Rebuild the worker when upgrading to the BV03 protocol.
 
 ## Run the Python SDK
 

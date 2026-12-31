@@ -5,7 +5,6 @@ from dataclasses import dataclass
 import math
 import re
 import struct
-import time
 import uuid
 import zlib
 
@@ -72,7 +71,7 @@ class AgentMemory:
 
     def __init__(self, agent_id: str, user_id: str, *, db: BloodVector | None = None,
                  path=None, embed: Callable[[str], Iterable[float]] | None = None,
-                 model_id: str | None = None, clock: Callable[[], float] = time.time):
+                 model_id: str | None = None, clock: Callable[[], float] | None = None):
         if db is not None and path is not None:
             raise ValueError("provide either db or path")
         if embed is None:
@@ -87,9 +86,14 @@ class AgentMemory:
                 raise ValueError("agent_id, user_id and model_id must be nonempty strings")
         self._scope = _text(agent_id) + _text(user_id) + _text(model_id)
         self._embed = embed
-        self._clock = clock
         self._owns_db = db is None
-        self._db = db if db is not None else BloodVector("./data" if path is None else path)
+        if db is None:
+            path = "./data" if path is None else path
+            db = BloodVector(path) if clock is None else BloodVector(path, clock=clock)
+        elif clock is not None and clock is not db._clock:
+            # Checkpoints delete by the database clock, so expiry must use it too.
+            raise ValueError("set clock on the shared BloodVector")
+        self._db = db
         self._closed = False
 
     def _check(self):
@@ -128,7 +132,7 @@ class AgentMemory:
             ttl = math.ceil(ttl_seconds * 1000)
         tags = _tags(metadata)
         vector = _vector(self._embed(text))
-        now = int(self._clock() * 1000)
+        now = self._db._now()
         return self._db._request(
             16, self._scope, _text(uuid.uuid4().hex), _text(text), _uint(now),
             _uint(now + ttl if ttl else 0), struct.pack("<d", importance), tags, vector
@@ -141,8 +145,13 @@ class AgentMemory:
         limit = _uint(top_k)
         tags = _tags(filters)
         vector = _vector(self._embed(query))
-        return _hits(self._db._request(17, self._scope, _uint(int(self._clock() * 1000)),
+        return _hits(self._db._request(17, self._scope, _uint(self._db._now()),
                                        limit, tags, vector))
+
+    def checkpoint(self) -> None:
+        """Compact the whole database, removing expired memories in every scope."""
+        self._check()
+        self._db.checkpoint()
 
     def forget(self, memory_id: str) -> bool:
         self._check()

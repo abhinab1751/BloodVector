@@ -1,12 +1,13 @@
-"""Synchronous BV02 client. No network listener or Python database fallback."""
+"""Synchronous BV03 client. No network listener or Python database fallback."""
 
 import os
 from pathlib import Path
 import struct
 import subprocess
 import threading
+import time
 import weakref
-from typing import Iterable
+from typing import Callable, Iterable
 
 from .models import SearchHit
 
@@ -79,7 +80,8 @@ def _worker_path(worker):
 class BloodVector:
     """One local database directory, exclusively held until close()."""
 
-    def __init__(self, path, *, worker=None):
+    def __init__(self, path, *, worker=None, clock: Callable[[], float] = time.time):
+        self._clock = clock
         executable = _worker_path(worker)
         if not executable.is_file():
             raise WorkerError(f"Missing worker at {executable}. Run python scripts/build_worker.py")
@@ -91,7 +93,7 @@ class BloodVector:
         )
         self._cleanup = weakref.finalize(self, _shutdown, self._process)
         try:
-            if self._receive() != b"BV02":
+            if self._receive() != b"BV03":
                 raise WorkerError("Incompatible worker. Rebuild it from this checkout.")
         except BaseException:
             self.close()
@@ -194,8 +196,12 @@ class BloodVector:
     def has_hnsw(self, name: str) -> bool:
         return self._request(11, _text(name)) == b"\x01"
 
+    def _now(self) -> int:
+        return int(self._clock() * 1000)
+
     def checkpoint(self) -> None:
-        self._request(12)
+        """Compact the journal and permanently remove expired agent memories."""
+        self._request(12, _uint(self._now()))
 
     def collection_count(self) -> int:
         return _U64.unpack(self._request(13))[0]
