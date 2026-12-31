@@ -23,8 +23,8 @@ class LocalEmbedding:
             from model2vec import StaticModel
         except ImportError as exc:
             raise ImportError(
-                "LocalEmbedding needs the optional semantic install. From the repository "
-                "root run: python3 -m pip install -e './sdk/python[semantic]'"
+                "LocalEmbedding needs the optional semantic install. "
+                "Run: python3 -m pip install 'bloodvector[semantic]'"
             ) from exc
         paths = [Path(hf_hub_download(_REPO, name, revision=_REVISION)) for name in _FILES]
         self._model = StaticModel.from_pretrained(paths[0].parent)
