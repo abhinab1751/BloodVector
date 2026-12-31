@@ -1,0 +1,204 @@
+namespace bloodvector
+
+// Memory rows are separate from user collections. Their complete payload and
+// embedding share one WAL frame so a crash cannot separate text from its vector.
+priv struct Memory {
+    id: str,
+    text: str,
+    created: u64,
+    expires: u64,
+    importance: f64,
+    tags: Map<str, str>,
+    vector: Vec<f32>,
+}
+
+priv fn tags_from(mut r: std.bytes.Reader) -> Map<str, str> fails { JournalError } {
+    let n = number(mut r)?
+    let tags = Map.new<str, str>()
+    for _ in 0..n {
+        let key = read_text(mut r)?
+        let value = read_text(mut r)?
+        if tags.contains(key) { fail .Corrupt }
+        tags.insert(move key, move value)
+    }
+    tags
+}
+
+priv fn matches(tags: Map<str, str>, filters: Map<str, str>) -> bool {
+    for key in filters.keys_view() {
+        let .Some(actual) = tags.get_view(key) else { return false }
+        let .Some(expected) = filters.get_view(key) else { return false }
+        if actual != expected { return false }
+    }
+    true
+}
+
+priv fn memory_from(mut r: std.bytes.Reader) -> Memory fails { JournalError, StoreError } {
+    let id = read_text(mut r)?
+    let text = read_text(mut r)?
+    let created = number(mut r)?
+    let expires = number(mut r)?
+    let importance = std.f64.from_bits(number(mut r)?)
+    if id.len() == 0 || text.len() == 0 || (expires != 0 && expires <= created) { fail .Corrupt }
+    if !std.f64.is_finite(importance) || importance < 0.0 || importance > 1.0 { fail .Corrupt }
+    let tags = tags_from(mut r)?
+    let vector = floats(mut r)?
+    validate_values(vector, vector.len().to_u32())?
+    Memory { id, text, created, expires, importance, tags, vector }
+}
+
+priv fn put_memory(mut out: Vec<u8>, item: Memory) {
+    put_text(mut out, item.id)
+    put_text(mut out, item.text)
+    out.push_u64_le(item.created)
+    out.push_u64_le(item.expires)
+    out.push_u64_le(item.importance.to_bits())
+    out.push_u64_le(item.tags.len())
+    let keys = item.tags.keys_view()
+    let values = item.tags.values_view()
+    for i in 0..keys.len() {
+        put_text(mut out, keys[i])
+        put_text(mut out, values[i])
+    }
+}
+
+priv fn memory_payload(scope: str, item: Memory) -> Vec<u8> {
+    let payload = Vec.new<u8>()
+    payload.push(16)
+    put_text(mut payload, scope)
+    put_memory(mut payload, item)
+    for x in item.vector { payload.push_u32_le(x.to_bits()) }
+    payload
+}
+
+priv fn checkpoint_memories(db: Store, mut out: Vec<u8>, mut seq: u64) {
+    let keys = db.memories.keys_view()
+    let buckets = db.memories.values_view()
+    for i in 0..keys.len() {
+        for item in buckets[i] {
+            out.push_bytes(seal(seq, memory_payload(keys[i], item)))
+            seq = seq + 1
+        }
+    }
+}
+
+priv fn memory_index(db: Store, scope: str, id: str) -> u64 fails { StoreError } {
+    let .Some(rows) = db.memories.get_view(scope) else { fail .MissingRecord }
+    for i in 0..rows.len() {
+        if rows[i].id == id { return i }
+    }
+    fail .MissingRecord
+}
+
+priv fn replay_memory(mut db: Store, op: u8, mut r: std.bytes.Reader) fails { JournalError, StoreError } {
+    let scope = read_text(mut r)?
+    if op == 16 {
+        let item = memory_from(mut r)?
+        if !db.memories.contains(scope) { db.memories.insert(scope.clone(), Vec.new<Memory>()) }
+        let slot = db.memories.index_of(scope) catch { std.NotFound { .. } => fail .Corrupt }
+        db.memories.with_value_mut(slot) { rows => rows.push(item.clone()) }
+    } else {
+        let id = read_text(mut r)?
+        finish(r)?
+        let i = memory_index(db, scope, id)?
+        let slot = db.memories.index_of(scope) catch { std.NotFound { .. } => fail .Corrupt }
+        db.memories.with_value_mut(slot) { rows =>
+            rows.swap(i, rows.len() - 1)
+            rows.truncate(rows.len() - 1)
+        }
+        if db.memories.values_view()[slot].len() == 0 { let _ = db.memories.remove(scope) }
+    }
+}
+
+priv fn persist_memory(mut db: DiskStore, payload: [u8])
+    needs { std.sys.Fs } fails { JournalError, StoreError, std.sys.IoError }
+{
+    let bytes = seal(db.next, payload)
+    db.uncertain = true
+    append_record(db.path, bytes)?
+    apply_record(mut db.memory, payload)?
+    db.next = db.next + 1
+    db.uncertain = false
+}
+
+@derive(Copy)
+priv struct RankedMemory { index: u64, score: f64, distance: f64 }
+
+priv fn recall_memories(db: Store, scope: str, mut r: std.bytes.Reader)
+    -> Vec<u8> fails { JournalError, StoreError, VectorError }
+{
+    let now = number(mut r)?
+    let k = number(mut r)?
+    let filters = tags_from(mut r)?
+    let query = floats(mut r)?
+    validate_values(query, query.len().to_u32())?
+    let out = Vec.new<u8>()
+    out.push(0)
+    let .Some(rows) = db.memories.get_view(scope) else { return out }
+    if rows[0].vector.len() != query.len() { fail StoreError.DimensionMismatch }
+    if k == 0 { return out }
+    let ranked = Vec.new<RankedMemory>()
+    for i in 0..rows.len() {
+        if rows[i].expires != 0 && rows[i].expires <= now { continue }
+        if !matches(rows[i].tags, filters) { continue }
+        let distance = cosine_distance(query, rows[i].vector)?
+        let age = if now > rows[i].created { now - rows[i].created } else { 0u64 }
+        let recent = 1.0 / (1.0 + age.to_f64() / 604800000.0)
+        let score = 0.8 * (1.0 - distance / 2.0) + 0.15 * rows[i].importance + 0.05 * recent
+        ranked.push(RankedMemory { index: i, score, distance })
+    }
+    ranked.sort_by { a, b =>
+        if a.score > b.score { .Less }
+        else if a.score < b.score { .Greater }
+        else { rows[a.index].id.cmp(rows[b.index].id) }
+    }
+    for i in 0..ranked.len() {
+        if i >= k { break }
+        out.push_u64_le(ranked[i].score.to_bits())
+        out.push_u64_le(ranked[i].distance.to_bits())
+        put_memory(mut out, rows[ranked[i].index])
+        if out.len() > MAX_FRAME { return problem("ResponseTooLarge") }
+    }
+    out
+}
+
+priv fn memory_request(mut db: DiskStore, op: u8, mut r: std.bytes.Reader)
+    -> Vec<u8> needs { std.sys.Fs } fails { JournalError, StoreError, VectorError, std.sys.IoError }
+{
+    ready(db)?
+    let agent = read_text(mut r)?
+    let user = read_text(mut r)?
+    let model = read_text(mut r)?
+    if agent.len() == 0 || user.len() == 0 || model.len() == 0 { fail StoreError.EmptyName }
+    let scope = "${agent.len()}:$agent${user.len()}:$user${model.len()}:$model"
+    if op == 17 { return recall_memories(db.memory, scope, mut r)? }
+    let out = Vec.new<u8>()
+    out.push(0)
+    if op == 18 {
+        let id = read_text(mut r)?
+        finish(r)?
+        let _ = memory_index(db.memory, scope, id)?
+        let payload = Vec.new<u8>()
+        payload.push(18)
+        put_text(mut payload, scope)
+        put_text(mut payload, id)
+        persist_memory(mut db, payload)?
+        return out
+    }
+    let item = memory_from(mut r)?
+    if db.memory.memories.get_view(scope) is .Some(rows) {
+        if rows[0].vector.len() != item.vector.len() { fail StoreError.DimensionMismatch }
+        for existing in rows {
+            if existing.id == item.id { fail StoreError.RecordExists }
+            if existing.expires != 0 && existing.expires <= item.created { continue }
+            if existing.text == item.text && existing.tags.len() == item.tags.len() &&
+                matches(existing.tags, item.tags) {
+                out.push_bytes(existing.id)
+                return out
+            }
+        }
+    }
+    persist_memory(mut db, memory_payload(scope, item))?
+    out.push_bytes(item.id)
+    out
+}

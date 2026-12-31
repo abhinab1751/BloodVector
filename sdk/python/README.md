@@ -41,4 +41,4 @@ with BloodVector("./data") as db:
 - Writes sync individually. `checkpoint()` compacts the journal. `close()` releases the worker and lock. Use a context manager. One client owns a directory at a time. Threads may share that client with serialized requests. Do not share a client across processes.
 - `BloodVectorError.code` identifies engine failures such as Locked, RecordExists, MissingRecord, DimensionMismatch or ZeroNorm. Local argument checks can raise ValueError or TypeError. After WorkerError or a storage failure, reopen and verify pending writes before retrying. Calls are blocking. There is no automatic retry or network listener.
 
-Use trusted local directories. This experimental release supports vectors and IDs. Generate embeddings separately. Keep backups of important data.
+Use trusted local directories. For text, scoped recall and embedding providers, see [AgentMemory](../../docs/agent-memory.md). Keep backups of important data.

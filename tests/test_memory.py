@@ -1,0 +1,112 @@
+"""Exercise the Python memory API against a real Blood worker."""
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sdk/python/src"))
+from bloodvector import AgentMemory, BloodVector, BloodVectorError
+
+
+class MemoryTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = directory.name
+        self.db = BloodVector(self.path)
+        self.addCleanup(self.db.close)
+        self.now = 1000.0
+
+    def memory(self, agent="assistant", user="alex", **kwargs):
+        return AgentMemory(agent, user, db=self.db, clock=lambda: self.now, **kwargs)
+
+    def test_isolation_and_forget(self):
+        first = self.memory("a:b", "c")
+        key = first.remember("private note")
+        for other in (self.memory("a", "b:c"), self.memory("a:b", "d"), self.memory("x", "c")):
+            self.assertEqual(other.recall("note"), [])
+            self.assertFalse(other.forget(key))
+        self.assertEqual(first.recall("note")[0].memory_id, key)
+        self.assertTrue(first.forget(key))
+        self.assertFalse(first.forget(key))
+        self.assertEqual(first.recall("note"), [])
+
+    def test_checkpoint_and_replay(self):
+        self.db.create_collection("assistant", 1)
+        self.db.insert("assistant", "id", [1])
+        m = self.memory()
+        old = m.remember("remove")
+        key = m.remember("猫\ncoffee", importance=0.9, metadata={"place": "東京"}, ttl_seconds=30)
+        self.db.checkpoint()
+        m.forget(old)
+        m.remember("new")
+        self.db.close()
+        with BloodVector(self.path) as db:
+            with AgentMemory("assistant", "alex", db=db, clock=lambda: self.now) as reopened:
+                hits = reopened.recall("coffee")
+                self.assertEqual([h.text for h in hits], ["猫\ncoffee", "new"])
+                self.assertEqual(hits[0].memory_id, key)
+                self.assertEqual(hits[0].expires_at, 1030.0)
+                self.assertEqual(hits[0].metadata, {"place": "東京"})
+                self.assertEqual(hits[0].importance, 0.9)
+            self.assertEqual(db.get("assistant", "id"), [1])
+
+    def test_dedup_expiration_and_filter_before_limit(self):
+        m = self.memory()
+        key = m.remember("python", ttl_seconds=2, metadata={"a": "1", "b": "2"})
+        self.assertEqual(key, m.remember(" python ", metadata={"b": "2", "a": "1"}))
+        other = m.remember("python", metadata={"a": "2"})
+        self.assertNotEqual(key, other)
+        m.remember("fallback", metadata={"a": "1"})
+        self.now += 2
+        hits = m.recall("python", filters={"a": "1"}, top_k=1)
+        self.assertEqual([h.text for h in hits], ["fallback"])
+        self.assertEqual(m.recall("python", filters={"a": "1", "b": "2"}), [])
+        self.assertNotEqual(key, m.remember("python", metadata={"a": "1", "b": "2"}))
+
+    def test_custom_embeddings_and_model_isolation(self):
+        vectors = {"bicycle": [1, 0], "bike": [1, 0], "laptop": [0, 1]}
+        m = self.memory(embed=vectors.__getitem__, model_id="demo-v1")
+        m.remember("laptop")
+        m.remember("bicycle")
+        self.assertEqual(m.recall("bike", top_k=1)[0].text, "bicycle")
+        self.assertEqual(self.memory(embed=vectors.__getitem__, model_id="demo-v2").recall("bike"), [])
+        wrong = self.memory(embed=lambda _: [1], model_id="demo-v1")
+        with self.assertRaisesRegex(BloodVectorError, "DimensionMismatch"):
+            wrong.remember("wrong")
+        with self.assertRaisesRegex(BloodVectorError, "DimensionMismatch"):
+            wrong.recall("bike")
+
+    def test_importance_and_recency(self):
+        m = self.memory(embed=lambda _: [1], model_id="constant")
+        m.remember("older")
+        self.now += 604800
+        m.remember("newer")
+        m.remember("critical", importance=1)
+        hits = m.recall("anything")
+        self.assertEqual([h.text for h in hits], ["critical", "newer", "older"])
+        self.assertGreater(hits[1].score, hits[2].score)
+        self.assertEqual(m.recall("q", top_k=0), [])
+
+    def test_invalid_input(self):
+        m = self.memory()
+        for args in ({"ttl_seconds": 0}, {"importance": float("nan")}, {"importance": -1}):
+            with self.assertRaises(ValueError):
+                m.remember("abc", **args)
+        with self.assertRaises(TypeError):
+            m.remember("abc", metadata={"x": 1})
+        with self.assertRaises(ValueError):
+            self.memory(embed=lambda _: [1])
+        with self.assertRaisesRegex(BloodVectorError, "ZeroNorm"):
+            self.memory(embed=lambda _: [0], model_id="zero").remember("bad")
+        self.assertEqual(m.recall("abc"), [])
+
+    def test_worker_crash_and_owned_client(self):
+        key = self.memory().remember("survives")
+        self.db._process.kill()
+        self.db._process.wait()
+        with AgentMemory("assistant", "alex", path=self.path) as reopened:
+            self.assertEqual(reopened.recall("survives")[0].memory_id, key)
+            self.assertTrue(reopened.forget(key))
+        with AgentMemory("assistant", "alex", path=self.path) as reopened:
+            self.assertEqual(reopened.recall("survives"), [])

@@ -13,12 +13,13 @@ priv struct Collection {
 
 /// Single-owner in-memory store for trusted local callers.
 pub struct Store {
+    priv memories: Map<str, Vec<Memory>>,
     priv indexes: Map<str, Graph>,
     priv collections: Map<str, Collection>,
 }
 
 pub fn Store.new() -> Store {
-    Store { indexes: Map.new<str, Graph>(), collections: Map.new<str, Collection>() }
+    Store { memories: Map.new<str, Vec<Memory>>(), indexes: Map.new<str, Graph>(), collections: Map.new<str, Collection>() }
 }
 
 pub fn Store.create_collection(mut db: Store, name: str, dimension: u32) fails { StoreError } {

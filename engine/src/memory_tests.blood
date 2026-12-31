@@ -1,0 +1,47 @@
+namespace bloodvector
+
+test "memory frames survive checkpoint and reject damaged data" {
+    let tags = Map.new<str, str>()
+    tags.insert("topic", "tools")
+    let vector = Vec.new<f32>()
+    vector.push(1.0)
+    let item = Memory {
+        id: "abc", text: "note", created: 10, expires: 20,
+        importance: 0.8, tags, vector,
+    }
+    let data = header()
+    data.push_bytes(seal(0, memory_payload("scope", item)))
+    let state = recover(data)?
+    let snapshot = header()
+    let seq: u64 = 0
+    checkpoint_memories(state.store, mut snapshot, mut seq)
+    assert seq == 1 && snapshot == data
+    let last = data.len() - 1
+    assert recover(data[..last])?.store.memories.len() == 0
+    data[last] = data[last] ^ 1u8
+    assert corrupt(data)?
+}
+
+test "memory deletion frame is scoped and does not resurrect after checkpoint" {
+    let vector = Vec.new<f32>()
+    vector.push(2.0)
+    let item = Memory {
+        id: "same", text: "test", created: 1, expires: 0,
+        importance: 0.5, tags: Map.new<str, str>(), vector,
+    }
+    let data = header()
+    data.push_bytes(seal(0, memory_payload("one", item)))
+    data.push_bytes(seal(1, memory_payload("two", item)))
+    let deletion = Vec.new<u8>()
+    deletion.push(18)
+    put_text(mut deletion, "one")
+    put_text(mut deletion, "same")
+    data.push_bytes(seal(2, deletion))
+    let state = recover(data)?
+    let snapshot = header()
+    let seq: u64 = 0
+    checkpoint_memories(state.store, mut snapshot, mut seq)
+    let reopened = recover(snapshot)?
+    assert !reopened.store.memories.contains("one")
+    assert reopened.store.memories.contains("two")
+}

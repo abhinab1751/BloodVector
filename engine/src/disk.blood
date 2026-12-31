@@ -135,6 +135,7 @@ pub fn DiskStore.checkpoint(mut db: DiskStore) needs { std.sys.Fs } fails { Jour
             seq = seq + 1
         }
     }
+    checkpoint_memories(db.memory, mut data, mut seq)
     db.uncertain = true
     std.sys.Fs.write(db.path, data)?
     db.next = seq

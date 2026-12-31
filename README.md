@@ -4,6 +4,10 @@ A local vector database project for AI agents, with a Blood engine and a Python 
 
 **Status** — The Blood engine supports named in-memory collections, vector insertion, retrieval, updates, deletion, [exact top-K cosine search](engine/README.md#exact-search) and [optional HNSW indexing](engine/README.md#hnsw-search). Use [DiskStore](engine/README.md#disk-storage) for experimental local persistence and Store for temporary data. The [Python SDK](sdk/python/README.md) starts a local Blood worker over private pipes.
 
+## Agent memory
+
+[AgentMemory](docs/agent-memory.md) stores text, vectors and metadata in the Blood journal. Recall is scoped by agent, user and model. Try the offline demo or supply an embedding function for semantic retrieval. Rebuild the worker when upgrading to the BV02 protocol.
+
 ## Run the Python SDK
 
 From the repository root, use Python 3.10+, a virtual environment and Blood 0.0.28 with a native toolchain. Rebuild the worker after pulling engine changes.
@@ -12,6 +16,7 @@ From the repository root, use Python 3.10+, a virtual environment and Blood 0.0.
 python3 scripts/build_worker.py
 python3 -m pip install -e ./sdk/python
 python3 examples/python_sdk.py
+python3 examples/agent_memory.py
 python3 -m unittest discover -s tests -v
 python3 examples/inspect_fixture.py
 ```

@@ -35,6 +35,10 @@ priv fn frame(seq: u64, op: u8, name: str, id: str, dim: u32, values: [f32]) -> 
     if op == CREATE { payload.push_u32_le(dim) }
     if op == INSERT || op == UPDATE || op == DELETE { put_text(mut payload, id) }
     for x in values { payload.push_u32_le(x.to_bits()) }
+    seal(seq, payload)
+}
+
+priv fn seal(seq: u64, payload: [u8]) -> Vec<u8> {
     let out = Vec.new<u8>()
     out.push_u64_le(seq)
     out.push_u64_le(payload.len())
@@ -48,6 +52,10 @@ priv fn frame(seq: u64, op: u8, name: str, id: str, dim: u32, values: [f32]) -> 
 priv fn apply_record(mut db: Store, bytes: [u8]) fails { JournalError, StoreError } {
     let r = std.bytes.Reader.new(bytes)
     let .Some(op) = r.u8() else { fail .Corrupt }
+    if op == 16 || op == 18 {
+        replay_memory(mut db, op, mut r)?
+        return
+    }
     let name = read_text(mut r)?
     if op == CREATE {
         let .Some(dim) = r.u32_le() else { fail .Corrupt }

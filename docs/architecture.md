@@ -16,7 +16,11 @@ flowchart TD
 
 ## Local Python transport
 
-Each Python client starts one Blood executable with its working directory set to the requested database. The BV01 protocol uses private stdin/stdout pipes with one request in flight, 64-bit little-endian frame lengths, UTF-8 identifiers, float32 vectors and float64 distances. The maximum frame payload is 64 MiB. The client serializes calls and never automatically retries writes. The worker owns the directory lock, journal and indexes.
+Each Python client starts one Blood executable with its working directory set to the requested database. The BV02 protocol uses private stdin/stdout pipes with one request in flight, 64-bit little-endian frame lengths, UTF-8 identifiers, float32 vectors and float64 distances. The maximum frame payload is 64 MiB. The client serializes calls and never automatically retries writes. The worker owns the directory lock, journal and indexes.
+
+## Agent memory
+
+Blood keeps a separate memory bucket per length-prefixed agent, user and model tuple. The Python client supplies the embedding and current time. The worker filters the bucket before scoring, then sorts eligible matches by score and memory ID. A single journal frame commits each memory with its embedding. Checkpoints rewrite retained memories. See [usage and limitations](agent-memory.md).
 
 ## Retrieval goals
 

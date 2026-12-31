@@ -1,6 +1,6 @@
 namespace bloodvector
 
-// Private pipe protocol BV01. One request in flight, little-endian fields.
+// Private pipe protocol BV02. One request in flight, little-endian fields.
 priv const MAX_FRAME: u64 = 67108864
 
 priv fn number(mut r: std.bytes.Reader) -> u64 fails { JournalError } {
@@ -30,6 +30,7 @@ priv fn dispatch(mut db: DiskStore, request: [u8]) -> Vec<u8>
     let .Some(op) = r.u8() else { fail .Corrupt }
     let out = Vec.new<u8>()
     out.push(0)
+    if op >= 16 && op <= 18 { return memory_request(mut db, op, mut r)? }
     if op == 12 {
         finish(r)?
         db.checkpoint()?
@@ -138,7 +139,7 @@ priv fn serve() needs { std.sys.Fs, std.sys.Stdio }
 {
     let db = DiskStore.open(".")?
     defer DiskStore.close(move db)
-    respond(b"\x00BV01")?
+    respond(b"\x00BV02")?
     let buffer = std.bytes.Bytes.new()
     loop {
         buffer.clear()

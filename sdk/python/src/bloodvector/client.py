@@ -1,4 +1,4 @@
-"""Synchronous BV01 client. No network listener or Python database fallback."""
+"""Synchronous BV02 client. No network listener or Python database fallback."""
 
 import os
 from pathlib import Path
@@ -91,7 +91,7 @@ class BloodVector:
         )
         self._cleanup = weakref.finalize(self, _shutdown, self._process)
         try:
-            if self._receive() != b"BV01":
+            if self._receive() != b"BV02":
                 raise WorkerError("Incompatible worker. Rebuild it from this checkout.")
         except BaseException:
             self.close()
