@@ -65,6 +65,13 @@ jobs:
           python examples/agent_memory.py
           python examples/inspect_fixture.py
 
+      # The MCP package needs Python 3.11+.
+      - name: MCP server
+        if: matrix.python != '3.10'
+        run: |
+          python -m pip install -e './sdk/python[mcp]'
+          python -m unittest tests/test_mcp.py -v
+
       # Installed last, so the steps above prove the SDK works without it.
       - name: Local embedding model
         env:

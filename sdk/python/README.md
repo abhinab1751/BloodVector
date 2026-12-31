@@ -1,6 +1,6 @@
 # BloodVector Python SDK
 
-A local vector database and memory store for AI agents. The client starts a bundled Blood worker over private pipes. It has no Python dependencies, except for the optional [local embedding model](https://github.com/abhinab1751/BloodVector/blob/main/docs/agent-memory.md#ready-made-local-model).
+A local vector database and memory store for AI agents. The client starts a bundled Blood worker over private pipes. It has no Python dependencies, except for the optional [local embedding model](https://github.com/abhinab1751/BloodVector/blob/main/docs/agent-memory.md#ready-made-local-model) and [MCP server for AI apps](https://github.com/abhinab1751/BloodVector/blob/main/docs/mcp.md).
 
 Prebuilt wheels include the worker, so they need Python 3.10+ and no compiler. They support Apple silicon Macs on macOS 15 or later, and x86-64 or arm64 Linux with glibc 2.34 or later (Ubuntu 22.04, Debian 12, RHEL 9). Windows, Intel Macs and Alpine Linux are not supported.
 
