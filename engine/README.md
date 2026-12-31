@@ -1,6 +1,6 @@
 # BloodVector engine
 
-Run `blood check`, `blood lint` and `blood test` here with Blood 0.0.28. Use `blood test --engine vm` for a second execution path.
+Run `blood check`, `blood lint` and `blood test` here with Blood 0.0.28. Use `blood test --engine vm --skip-tag disk` for pure tests. Filesystem tests require native execution.
 
 ## Pairwise metrics
 
@@ -56,3 +56,27 @@ test "nearest document" {
 Search checks the collection and query even for zero K. Queries follow the same dimension, finite-value and nonzero rules as inserted vectors. A valid query returns exactly min(K, collection size) results.
 
 For positive K, the engine scans every vector. A bounded max-heap keeps the best candidates and copies only the winning IDs. For N records, D dimensions and L = min(K, N), worst-case time is O(ND + N log(L + 1)) assuming fixed-size IDs. Candidate storage is O(L). See [ranking and full-sort tests](src/search_tests.blood).
+
+## Disk storage
+
+Use a private, existing local directory for each database. The first open creates a journal if none exists. Never remove or rename the journal or lock file while the store is open. Use trusted local files only. Run this example once against a fresh directory, then reopen it with the same path to query persisted records.
+
+```blood
+test "save a vector" {
+    provide { std.sys.SystemFs } {
+        let db = DiskStore.open("data")?
+        defer DiskStore.close(move db)
+        db.create_collection("docs", 2u32)?
+        db.insert("docs", "east", [1.0, 0.0])?
+        db.checkpoint()?
+    }
+}
+```
+
+- **Ownership** — The caller needs the Fs capability. A nonblocking exclusive lock on `bloodvector.lock` protects cooperating writers. The linear handle must be closed. Read methods include get, count and search.
+- **Commit** — Each successful mutation validates inputs, writes a frame to `vectors.wal`, requests a stable sync, then updates memory. After an I/O error, close and reopen before retrying. A write that returned an error may already be present.
+- **Format** — The file starts with ASCII BVW1. Each frame contains a u64 sequence starting at zero, u64 payload length, CRC32 of those fields, payload and CRC32 of payload. Integers and f32 bits use little-endian order. Payloads contain a one-byte operation and u64-length-prefixed UTF-8 collection name, then a u32 dimension for create or length-prefixed ID for row operations. Inserts and updates end with raw f32 components.
+- **Recovery** — Replay checks sequence, checksums, record structure and collection rules. An incomplete final frame is truncated. Complete checksum failures stop open. Missing files and loss of whole trailing frames cannot be detected from the journal alone. Keep independent backups.
+- **Checkpoint** — Call `checkpoint()` explicitly to rewrite only live data and restart numbering. The default filesystem layer writes a sibling file and atomically replaces the journal. Recovery reads the entire journal into memory. Checkpointing also builds a complete buffer and needs spare disk space. No automated compaction, multi-operation transactions or encryption.
+
+From the repository root run `python3 tests/crash_recovery.py` on Linux or macOS. It builds a temporary Blood program, kills the writer after acknowledged writes, then checks recovery in a new process. This tests process failure, not physical power loss.

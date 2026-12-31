@@ -1,0 +1,33 @@
+namespace bloodvector
+
+test "journal ignores every incomplete prefix of the final update" {
+    let data = header()
+    data.push_bytes(frame(0, CREATE, "docs", "", 1, Vec.new<f32>()))
+    data.push_bytes(frame(1, INSERT, "docs", "猫", 0, [3.0]))
+    let end = data.len()
+    data.push_bytes(frame(2, UPDATE, "docs", "猫", 0, [-7.0]))
+    for offset in end..data.len() {
+        let state = recover(data[..offset])?
+        assert state.valid == end && state.next == 2
+        assert state.store.get("docs", "猫")?[0] == 3.0
+    }
+    assert recover(data)?.store.get("docs", "猫")?[0] == -7.0
+}
+
+priv fn corrupt(bytes: [u8]) -> bool fails { StoreError, JournalError } {
+    let _ = recover(bytes) catch { JournalError.Corrupt => return true, _ => ? }
+    false
+}
+
+test "journal detects invalid magic, lengths, sequence and payload damage" {
+    let data = header()
+    data.push_bytes(frame(0, CREATE, "docs", "", 1, Vec.new<f32>()))
+    for i in 0..data.len() {
+        let copy = data.clone()
+        copy[i] = copy[i] ^ 1u8
+        assert corrupt(copy)?
+    }
+    let gap = header()
+    gap.push_bytes(frame(1, CREATE, "docs", "", 1, Vec.new<f32>()))
+    assert corrupt(gap)?
+}

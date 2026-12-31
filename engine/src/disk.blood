@@ -1,0 +1,142 @@
+namespace bloodvector
+
+/// One exclusive owner per existing directory. Always defer close after open.
+pub linear struct DiskStore {
+    priv lock: std.os.Fd,
+    priv path: str,
+    priv memory: Store,
+    priv next: u64,
+    priv uncertain: bool,
+}
+
+pub fn DiskStore.open(dir: str) -> DiskStore needs { std.sys.Fs } fails { std.sys.IoError, JournalError, StoreError } {
+    let lock = std.sys.Fs.open("$dir/bloodvector.lock", .ReadWriteCreateNoFollow)?
+    errdefer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+    let path = "$dir/vectors.wal"
+    if !std.sys.Fs.exists(path)? { std.sys.Fs.write(path, header())? }
+    let data = std.sys.Fs.read(path)?
+    let state = recover(data)?
+    if state.valid < data.len() {
+        let fd = std.sys.Fs.open(path, .ReadWriteNoFollow)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.truncate(fd, state.valid)?
+        std.sys.Fs.sync(fd, .Stable)?
+    }
+    DiskStore { lock, path, memory: state.store, next: state.next, uncertain: false }
+}
+
+pub fn DiskStore.close(move db: DiskStore) needs { std.sys.Fs } {
+    let DiskStore { lock, .. } = db
+    std.sys.Fs.close_quiet(move lock)
+}
+
+priv fn ready(db: DiskStore) fails { JournalError } {
+    if db.uncertain { fail .ReopenRequired }
+}
+
+priv fn append_record(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadWriteNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let end = std.sys.Fs.size(fd)?
+    std.sys.Fs.write_at(fd, end, bytes)?
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+/// Once I/O starts, any error requires replay before the handle can be reused.
+priv fn commit(mut db: DiskStore, op: u8, name: str, id: str, dim: u32, values: [f32])
+    needs { std.sys.Fs } fails { std.sys.IoError, JournalError, StoreError }
+{
+    ready(db)?
+    if name.len() == 0 { fail .EmptyName }
+    if op == CREATE {
+        if dim == 0 { fail .InvalidDimension }
+        if db.memory.collections.contains(name) { fail .CollectionExists }
+    } else {
+        let i = db.memory.collections.index_of(name) catch { std.NotFound { .. } => fail StoreError.MissingCollection }
+        if op != DROP {
+            if id.len() == 0 { fail .EmptyId }
+            let collections = db.memory.collections.values_view()
+            let exists = collections[i].rows.contains(id)
+            if op == INSERT && exists { fail .RecordExists }
+            if op != INSERT && !exists { fail .MissingRecord }
+            if op != DELETE { validate_values(values, collections[i].dimension)? }
+        }
+    }
+    let bytes = frame(db.next, op, name, id, dim, values)
+    db.uncertain = true
+    append_record(db.path, bytes)?
+    apply_record(mut db.memory, bytes[20..bytes.len() - 4])?
+    db.next = db.next + 1
+    db.uncertain = false
+}
+
+pub fn DiskStore.create_collection(mut db: DiskStore, name: str, dim: u32)
+    needs { std.sys.Fs } fails { std.sys.IoError, JournalError, StoreError }
+{
+    commit(mut db, CREATE, name, "", dim, Vec.new<f32>())?
+}
+
+pub fn DiskStore.drop_collection(mut db: DiskStore, name: str)
+    needs { std.sys.Fs } fails { std.sys.IoError, JournalError, StoreError }
+{
+    commit(mut db, DROP, name, "", 0, Vec.new<f32>())?
+}
+
+pub fn DiskStore.insert(mut db: DiskStore, name: str, id: str, values: [f32])
+    needs { std.sys.Fs } fails { std.sys.IoError, JournalError, StoreError }
+{
+    commit(mut db, INSERT, name, id, 0, values)?
+}
+
+pub fn DiskStore.update(mut db: DiskStore, name: str, id: str, values: [f32])
+    needs { std.sys.Fs } fails { std.sys.IoError, JournalError, StoreError }
+{
+    commit(mut db, UPDATE, name, id, 0, values)?
+}
+
+pub fn DiskStore.delete(mut db: DiskStore, name: str, id: str)
+    needs { std.sys.Fs } fails { std.sys.IoError, JournalError, StoreError }
+{
+    commit(mut db, DELETE, name, id, 0, Vec.new<f32>())?
+}
+
+pub fn DiskStore.count(db: DiskStore, name: str) -> u64 fails { JournalError, StoreError } {
+    ready(db)?
+    db.memory.count(name)?
+}
+
+pub fn DiskStore.get(db: DiskStore, name: str, id: str) -> Vec<f32> fails { JournalError, StoreError } {
+    ready(db)?
+    db.memory.get(name, id)?
+}
+
+pub fn DiskStore.search(db: DiskStore, name: str, query: [f32], k: u64)
+    -> Vec<SearchHit> fails { JournalError, StoreError, VectorError }
+{
+    ready(db)?
+    db.memory.search(name, query, k)?
+}
+
+/// Atomically replace the log with a replayable snapshot of live rows.
+pub fn DiskStore.checkpoint(mut db: DiskStore) needs { std.sys.Fs } fails { JournalError, std.sys.IoError } {
+    ready(db)?
+    let data = header()
+    let names = db.memory.collections.keys_view()
+    let collections = db.memory.collections.values_view()
+    let seq: u64 = 0
+    for i in 0..names.len() {
+        data.push_bytes(frame(seq, CREATE, names[i], "", collections[i].dimension, Vec.new<f32>()))
+        seq = seq + 1
+        let keys = collections[i].rows.keys_view()
+        let rows = collections[i].rows.values_view()
+        for j in 0..keys.len() {
+            data.push_bytes(frame(seq, INSERT, names[i], keys[j], 0, rows[j]))
+            seq = seq + 1
+        }
+    }
+    db.uncertain = true
+    std.sys.Fs.write(db.path, data)?
+    db.next = seq
+    db.uncertain = false
+}

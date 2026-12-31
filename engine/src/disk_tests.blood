@@ -1,0 +1,134 @@
+namespace bloodvector
+
+priv fn scratch(label: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let (pid, nonce) = std.sys.Fs.temp_seed(label)
+    let dir = ".bv-$label-$pid-$nonce"
+    std.sys.Fs.create_dir_mode(dir, 448u32)?
+    dir
+}
+
+priv fn populate(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, JournalError, StoreError } {
+    let db = DiskStore.open(dir)?
+    defer DiskStore.close(move db)
+    db.create_collection("docs", 2u32)?
+    db.insert("docs", "a", [1.0, 2.0])?
+    db.insert("docs", "gone", [3.0, 4.0])?
+    db.update("docs", "a", [-1.5, 0.0])?
+    db.delete("docs", "gone")?
+    db.create_collection("temp", 1u32)?
+    db.drop_collection("temp")?
+}
+
+@tag("disk")
+test "disk writes survive reopen and checkpoint" {
+    provide { std.sys.SystemFs } {
+        let dir = scratch("restart")?
+        defer std.sys.Fs.remove_tree(dir)?
+        populate(dir)?
+        {
+            let db = DiskStore.open(dir)?
+            defer DiskStore.close(move db)
+            assert db.count("docs")? == 1
+            assert db.get("docs", "a")?[0] == -1.5
+            db.create_collection("temp", 3u32)?
+            let before = std.sys.Fs.read("$dir/vectors.wal")?
+            db.checkpoint()?
+            assert std.sys.Fs.read("$dir/vectors.wal")?.len() < before.len()
+            db.insert("docs", "b", [1.0, 0.0])?
+        }
+        let reopened = DiskStore.open(dir)?
+        defer DiskStore.close(move reopened)
+        assert reopened.count("docs")? == 2
+        assert reopened.count("temp")? == 0
+        assert reopened.search("docs", [1.0, 0.0], 1)?[0].record_id == "b"
+    }
+}
+
+priv fn try_open(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, StoreError, JournalError } {
+    let db = DiskStore.open(dir)?
+    DiskStore.close(move db)
+}
+
+@tag("disk")
+test "disk lock excludes concurrent writers and invalid updates leave no log record" {
+    provide { std.sys.SystemFs } {
+        let dir = scratch("lock")?
+        defer std.sys.Fs.remove_tree(dir)?
+        populate(dir)?
+        let db = DiskStore.open(dir)?
+        defer DiskStore.close(move db)
+        let blocked = false
+        try_open(dir) catch {
+            std.sys.IoError { kind, .. } => { blocked = kind == std.sys.IoKind.WouldBlock },
+            _ => ?
+        }
+        assert blocked
+        let before = std.sys.Fs.read("$dir/vectors.wal")?
+        let rejected = false
+        db.update("docs", "a", [0.0, 0.0]) catch { StoreError.ZeroNorm => { rejected = true }, _ => ? }
+        assert rejected
+        assert std.sys.Fs.read("$dir/vectors.wal")? == before
+        assert db.get("docs", "a")?[0] == -1.5
+    }
+}
+
+@tag("disk")
+test "disk trims a partial tail before accepting more writes" {
+    provide { std.sys.SystemFs } {
+        let dir = scratch("tail")?
+        defer std.sys.Fs.remove_tree(dir)?
+        populate(dir)?
+        append_record("$dir/vectors.wal", b"partial")?
+        {
+            let db = DiskStore.open(dir)?
+            defer DiskStore.close(move db)
+            db.insert("docs", "b", [5.0, 4.0])?
+        }
+        let db = DiskStore.open(dir)?
+        defer DiskStore.close(move db)
+        assert db.count("docs")? == 2
+    }
+}
+
+@tag("disk")
+test "disk refuses checksum damage without modifying the log" {
+    provide { std.sys.SystemFs } {
+        let dir = scratch("damage")?
+        defer std.sys.Fs.remove_tree(dir)?
+        populate(dir)?
+        let path = "$dir/vectors.wal"
+        let data = std.sys.Fs.read(path)?
+        data[24] = 0
+        std.sys.Fs.write(path, data)?
+        let refused = false
+        try_open(dir) catch { JournalError.Corrupt => { refused = true }, _ => ? }
+        assert refused
+        assert std.sys.Fs.read(path)? == data
+    }
+}
+
+@tag("disk")
+test "disk write failure blocks further use until reopen" {
+    provide { std.sys.SystemFs } {
+        let dir = scratch("io")?
+        defer std.sys.Fs.remove_tree(dir)?
+        populate(dir)?
+        let path = "$dir/vectors.wal"
+        let backup = "$dir/held"
+        {
+            let db = DiskStore.open(dir)?
+            defer DiskStore.close(move db)
+            std.sys.Fs.rename(path, backup)?
+            let failed = false
+            db.delete("docs", "a") catch { std.sys.IoError { .. } => { failed = true }, _ => ? }
+            assert failed
+            std.sys.Fs.rename(backup, path)?
+            let blocked = false
+            db.delete("docs", "a") catch { JournalError.ReopenRequired => { blocked = true }, _ => ? }
+            assert blocked
+        }
+        let db = DiskStore.open(dir)?
+        defer DiskStore.close(move db)
+        assert db.count("docs")? == 1
+    }
+}

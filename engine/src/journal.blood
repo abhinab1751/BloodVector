@@ -1,0 +1,101 @@
+namespace bloodvector
+
+@derive(Copy, Eq, Show)
+pub enum JournalError { Corrupt, ReopenRequired }
+
+priv const CREATE: u8 = 1
+priv const DROP: u8 = 2
+priv const INSERT: u8 = 3
+priv const UPDATE: u8 = 4
+priv const DELETE: u8 = 5
+
+priv fn header() -> Vec<u8> {
+    let out = Vec.new<u8>()
+    out.push_bytes(b"BVW1")
+    out
+}
+
+priv fn put_text(mut out: Vec<u8>, s: str) {
+    out.push_u64_le(s.len())
+    out.push_bytes(s)
+}
+
+priv fn read_text(mut r: std.bytes.Reader) -> str fails { JournalError } {
+    let .Some(n) = r.u64_le() else { fail .Corrupt }
+    let .Some(bytes) = r.take(n) else { fail .Corrupt }
+    std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => fail .Corrupt }
+}
+
+// Sequence and length are checksummed separately so a damaged length cannot
+// masquerade as a short final payload. All numeric fields are little-endian.
+priv fn frame(seq: u64, op: u8, name: str, id: str, dim: u32, values: [f32]) -> Vec<u8> {
+    let payload = Vec.new<u8>()
+    payload.push(op)
+    put_text(mut payload, name)
+    if op == CREATE { payload.push_u32_le(dim) }
+    if op == INSERT || op == UPDATE || op == DELETE { put_text(mut payload, id) }
+    for x in values { payload.push_u32_le(x.to_bits()) }
+    let out = Vec.new<u8>()
+    out.push_u64_le(seq)
+    out.push_u64_le(payload.len())
+    let crc = std.hash.crc32(out)
+    out.push_u32_le(crc)
+    out.push_bytes(payload)
+    out.push_u32_le(std.hash.crc32(payload))
+    out
+}
+
+priv fn apply_record(mut db: Store, bytes: [u8]) fails { JournalError, StoreError } {
+    let r = std.bytes.Reader.new(bytes)
+    let .Some(op) = r.u8() else { fail .Corrupt }
+    let name = read_text(mut r)?
+    if op == CREATE {
+        let .Some(dim) = r.u32_le() else { fail .Corrupt }
+        db.create_collection(name, dim)?
+    } else if op == DROP {
+        db.drop_collection(name)?
+    } else if op == DELETE {
+        let id = read_text(mut r)?
+        db.delete(name, id)?
+    } else if op == INSERT || op == UPDATE {
+        let id = read_text(mut r)?
+        let n = r.remaining() / 4
+        let values = Vec.with_capacity<f32>(n)
+        for _ in 0..n {
+            let .Some(bits) = r.u32_le() else { fail .Corrupt }
+            values.push(std.f32.from_bits(bits))
+        }
+        if op == INSERT { db.insert(name, id, values)? }
+        else { db.update(name, id, values)? }
+    } else { fail .Corrupt }
+    if r.remaining() != 0 { fail .Corrupt }
+}
+
+priv struct Recovery {
+    store: Store,
+    next: u64,
+    valid: u64,
+}
+
+priv fn recover(data: [u8]) -> Recovery fails { JournalError, StoreError } {
+    let r = std.bytes.Reader.new(data)
+    let .Some(magic) = r.u32_le() else { fail .Corrupt }
+    if magic != 0x31575642u32 { fail .Corrupt }
+    let db = Store.new()
+    let next: u64 = 0
+    let valid: u64 = 4
+    loop {
+        if r.remaining() < 20 { break }
+        let .Some(seq) = r.u64_le() else { fail .Corrupt }
+        let .Some(n) = r.u64_le() else { fail .Corrupt }
+        let .Some(check) = r.u32_le() else { fail .Corrupt }
+        if seq != next || check != std.hash.crc32(data[valid..valid + 16]) { fail .Corrupt }
+        let .Some(payload) = r.take(n) else { break }
+        let .Some(crc) = r.u32_le() else { break }
+        if std.hash.crc32(payload) != crc { fail .Corrupt }
+        apply_record(mut db, payload)?
+        valid = data.len() - r.remaining()
+        next = next + 1
+    }
+    Recovery { store: db, next, valid }
+}

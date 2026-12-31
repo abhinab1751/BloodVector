@@ -20,7 +20,7 @@ Accept fixed-size vectors in named collections. Filter by namespace and exclude 
 
 ## Persistence
 
-Lock the directory for a single writer. Sync each log batch and publish the update before acknowledging it. On restart, load the latest valid checkpoint and replay subsequent complete batches. Test recovery before recommending persistent use.
+The current [DiskStore](../engine/README.md#disk-storage) locks one directory, syncs one record per write and replays a binary journal at startup. A manual checkpoint atomically replaces the journal with live records. Immutable segments and batched commits in the target design remain future work.
 
 ## Scaling decisions
 
