@@ -6,17 +6,14 @@ You need Python 3.11+ on an Apple silicon Mac (macOS 15 or later) or 64-bit Linu
 
 ## 1. Install
 
-BloodVector is not on PyPI yet, so install the wheel that GitHub builds.
-
-1. Sign in to GitHub and open the latest [successful Wheels run](https://github.com/abhinab1751/BloodVector/actions/workflows/wheels.yml?query=branch%3Amain+is%3Asuccess). Under **Artifacts**, download `wheel-macos-arm64`, `wheel-linux-x86_64` or `wheel-linux-arm64`, and unzip it.
-2. Install it in its own environment. This example is for a Mac with the unzipped folder in Downloads.
+1. Install BloodVector in its own environment.
 
    ```sh
    python3 -m venv ~/.bloodvector/venv
-   ~/.bloodvector/venv/bin/python -m pip install "$(ls ~/Downloads/wheel-macos-arm64/bloodvector-*.whl)[mcp,semantic]"
+   ~/.bloodvector/venv/bin/python -m pip install "bloodvector[mcp,semantic]"
    ```
 
-3. Check the setup. The first run downloads a 31 MB language model, so that recall works by meaning.
+2. Check the setup. The first run downloads a 31 MB language model, so that recall works by meaning.
 
    ```sh
    ~/.bloodvector/venv/bin/bloodvector-mcp --semantic --check
