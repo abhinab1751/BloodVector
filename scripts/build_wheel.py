@@ -24,7 +24,10 @@ def platform_tag(binary):
         major, minor = re.search(r"\bminos (\d+)\.(\d+)", header).groups()
         return f"macosx_{major}_{minor}_{machine}"
     if sys.platform == "linux":
-        needed = re.findall(rb"GLIBC_(\d+)\.(\d+)", binary.read_bytes())
+        data = binary.read_bytes()
+        if b"GLIBC_ABI_DT_RELR" in data:
+            raise SystemExit("The worker has packed relocations, which need glibc 2.36")
+        needed = re.findall(rb"GLIBC_(\d+)\.(\d+)", data)
         major, minor = max((int(a), int(b)) for a, b in needed)
         return f"manylinux_{major}_{minor}_{machine}"
     raise SystemExit(f"Unsupported platform: {sys.platform}")
@@ -41,8 +44,11 @@ def main():
         shutil.copy(ROOT / "LICENSE", stage)
         bundle = stage / "src/bloodvector/_worker"
         worker = bundle / "bloodvector-worker"
-        # Blood targets recent x86-64 CPUs by default. Published wheels must run on any.
-        env = os.environ if sys.platform == "darwin" else {**os.environ, "BLOOD_CPU": "generic"}
+        env = dict(os.environ)
+        if sys.platform == "linux":
+            # Blood targets recent CPUs by default, and packs relocations in a way
+            # that needs glibc 2.36. Published wheels must run on older systems.
+            env.update(BLOOD_CPU="generic", BLOOD_NO_RELR="1")
         build(worker, env)
         # The worker contains Blood's runtime, so ship its notices too.
         toolchain = Path(shutil.which("blood")).resolve().parent
