@@ -1,0 +1,90 @@
+namespace bloodvector
+
+@derive(Copy, Eq, Show)
+pub enum StoreError {
+    EmptyName, InvalidDimension, CollectionExists, MissingCollection,
+    EmptyId, RecordExists, MissingRecord, DimensionMismatch, NonFinite, ZeroNorm
+}
+
+priv struct Collection {
+    dimension: u32,
+    rows: Map<str, Vec<f32>>,
+}
+
+/// Single-owner in-memory store for trusted local callers.
+pub struct Store {
+    priv collections: Map<str, Collection>,
+}
+
+pub fn Store.new() -> Store {
+    Store { collections: Map.new<str, Collection>() }
+}
+
+pub fn Store.create_collection(mut db: Store, name: str, dimension: u32) fails { StoreError } {
+    if name.len() == 0 { fail .EmptyName }
+    if dimension == 0 { fail .InvalidDimension }
+    if db.collections.contains(name) { fail .CollectionExists }
+    db.collections.insert(name.clone(), Collection { dimension, rows: Map.new<str, Vec<f32>>() })
+}
+
+pub fn Store.drop_collection(mut db: Store, name: str) fails { StoreError } {
+    if db.collections.remove(name) is .None { fail .MissingCollection }
+}
+
+pub fn Store.collection_count(db: Store) -> u64 { db.collections.len() }
+
+priv fn Store.slot(db: Store, name: str) -> u64 fails { StoreError } {
+    db.collections.index_of(name) catch { std.NotFound { .. } => fail .MissingCollection }
+}
+
+pub fn Store.count(db: Store, name: str) -> u64 fails { StoreError } {
+    db.collections.values_view()[db.slot(name)?].rows.len()
+}
+
+/// Return an independent copy so callers cannot change stored data.
+pub fn Store.get(db: Store, name: str, id: str) -> Vec<f32> fails { StoreError } {
+    if id.len() == 0 { fail .EmptyId }
+    let i = db.slot(name)?
+    db.collections.values_view()[i].rows.get(id) catch { std.NotFound { .. } => fail .MissingRecord }
+}
+
+priv fn validate_values(values: [f32], dimension: u32) fails { StoreError } {
+    if values.len() != dimension.to_u64() { fail .DimensionMismatch }
+    let nonzero = false
+    for x in values {
+        if !std.f32.is_finite(x) { fail .NonFinite }
+        if x != 0.0 { nonzero = true }
+    }
+    if !nonzero { fail .ZeroNorm }
+}
+
+priv fn Store.write(mut db: Store, name: str, id: str, values: [f32], replace: bool) fails { StoreError } {
+    if id.len() == 0 { fail .EmptyId }
+    let i = db.slot(name)?
+    let exists = db.collections.values_view()[i].rows.contains(id)
+    if exists && !replace { fail .RecordExists }
+    if !exists && replace { fail .MissingRecord }
+    validate_values(values, db.collections.values_view()[i].dimension)?
+    db.collections.with_value_mut(i) { collection =>
+        let copy = Vec.with_capacity<f32>(values.len())
+        for x in values { copy.push(x) }
+        collection.rows.insert(id.clone(), move copy)
+    }
+}
+
+pub fn Store.insert(mut db: Store, name: str, id: str, values: [f32]) fails { StoreError } {
+    db.write(name, id, values, false)?
+}
+
+pub fn Store.update(mut db: Store, name: str, id: str, values: [f32]) fails { StoreError } {
+    db.write(name, id, values, true)?
+}
+
+pub fn Store.delete(mut db: Store, name: str, id: str) fails { StoreError } {
+    if id.len() == 0 { fail .EmptyId }
+    let i = db.slot(name)?
+    if !db.collections.values_view()[i].rows.contains(id) { fail .MissingRecord }
+    db.collections.with_value_mut(i) { collection =>
+        let _ = collection.rows.remove(id)
+    }
+}

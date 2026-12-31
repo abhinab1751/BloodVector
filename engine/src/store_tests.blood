@@ -1,0 +1,105 @@
+namespace bloodvector
+
+test "insert read update and delete a vector" {
+    let db = Store.new()
+    db.create_collection("docs", 2u32)?
+    db.insert("docs", "a", [1.0, 2.0])?
+    assert db.count("docs")? == 1
+    let row = db.get("docs", "a")?
+    assert row[0] == 1.0 && row[1] == 2.0
+    db.update("docs", "a", [-3.0, 4.0])?
+    assert db.get("docs", "a")?[0] == -3.0
+    assert db.count("docs")? == 1
+    db.delete("docs", "a")?
+    assert db.count("docs")? == 0
+}
+
+test "collections isolate IDs and dropping one preserves the other" {
+    let db = Store.new()
+    db.create_collection("short", 1u32)?
+    db.create_collection("long", 2u32)?
+    db.insert("short", "same", [7.0])?
+    db.insert("long", "same", [3.0, 4.0])?
+    assert db.collection_count() == 2
+    db.drop_collection("short")?
+    assert db.collection_count() == 1
+    assert db.get("long", "same")?[1] == 4.0
+    db.create_collection("short", 3u32)?
+    assert db.count("short")? == 0
+}
+
+test "store owns inserted data and returns independent snapshots" {
+    let db = Store.new()
+    db.create_collection("x", 2u32)?
+    let source: [f32; 2] = [1.0, 2.0]
+    db.insert("x", "a", source)?
+    source[0] = 7.0
+    let result = db.get("x", "a")?
+    assert result[0] == 1.0
+    result[1] = 9.0
+    assert db.get("x", "a")?[1] == 2.0
+}
+
+test "invalid updates leave the original vector intact" {
+    let db = Store.new()
+    db.create_collection("x", 2u32)?
+    db.insert("x", "a", [1.0, 2.0])?
+    let nan = std.f32.from_bits(0x7fc00000u32)
+    let inf = std.f32.from_bits(0x7f800000u32)
+    let errors: u32 = 0
+    db.update("x", "a", [9.0]) catch { StoreError.DimensionMismatch => { errors = errors + 1 }, _ => ? }
+    db.update("x", "a", [9.0, nan]) catch { StoreError.NonFinite => { errors = errors + 1 }, _ => ? }
+    db.update("x", "a", [inf, 8.0]) catch { StoreError.NonFinite => { errors = errors + 1 }, _ => ? }
+    db.update("x", "a", [0.0, 0.0]) catch { StoreError.ZeroNorm => { errors = errors + 1 }, _ => ? }
+    assert errors == 4
+    let row = db.get("x", "a")?
+    assert row[0] == 1.0 && row[1] == 2.0
+    assert db.count("x")? == 1
+}
+
+test "duplicates and missing IDs are explicit errors" {
+    let db = Store.new()
+    db.create_collection("x", 1u32)?
+    db.insert("x", "a", [1.0])?
+    let errors: u32 = 0
+    db.create_collection("x", 3u32) catch { StoreError.CollectionExists => { errors = errors + 1 }, _ => ? }
+    db.insert("x", "a", [2.0]) catch { StoreError.RecordExists => { errors = errors + 1 }, _ => ? }
+    db.update("x", "b", [2.0]) catch { StoreError.MissingRecord => { errors = errors + 1 }, _ => ? }
+    db.delete("x", "b") catch { StoreError.MissingRecord => { errors = errors + 1 }, _ => ? }
+    assert db.get("x", "a")?[0] == 1.0
+    db.delete("x", "a")?
+    let missing = db.get("x", "a") catch { StoreError.MissingRecord => Vec.new<f32>(), _ => ? }
+    assert missing.len() == 0
+    assert errors == 4
+    db.insert("x", "a", [3.0])?
+    assert db.get("x", "a")?[0] == 3.0
+}
+
+test "invalid names dimensions and IDs do not allocate entries" {
+    let db = Store.new()
+    let errors: u32 = 0
+    db.create_collection("", 2u32) catch { StoreError.EmptyName => { errors = errors + 1 }, _ => ? }
+    db.create_collection("x", 0u32) catch { StoreError.InvalidDimension => { errors = errors + 1 }, _ => ? }
+    db.drop_collection("x") catch { StoreError.MissingCollection => { errors = errors + 1 }, _ => ? }
+    assert db.collection_count() == 0
+    db.create_collection("x", 1u32)?
+    db.insert("x", "", [1.0]) catch { StoreError.EmptyId => { errors = errors + 1 }, _ => ? }
+    db.insert("x", "a", [0.0]) catch { StoreError.ZeroNorm => { errors = errors + 1 }, _ => ? }
+    assert errors == 5
+    assert db.count("x")? == 0
+}
+
+test "map growth and deletion preserve surviving IDs" {
+    let db = Store.new()
+    db.create_collection("vectors", 1u32)?
+    for i in 0..256 {
+        db.insert("vectors", "key-$i", [i.to_f32() + 1.0])?
+    }
+    for i in 0..128 {
+        db.delete("vectors", "key-$i")?
+    }
+    assert db.count("vectors")? == 128
+    for i in 128..256 {
+        assert db.get("vectors", "key-$i")?[0] == i.to_f32() + 1.0
+    }
+}

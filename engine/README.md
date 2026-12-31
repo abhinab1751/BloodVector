@@ -16,3 +16,23 @@ Pass two nonempty, equal-length slices of finite f32 values. The engine widens c
 The functions report `VectorError` for mismatched dimensions, empty inputs or nonfinite values. Only cosine rejects zero-length magnitudes (`ZeroNorm`). An all-zero vector is valid for Euclidean distance and dot product.
 
 The [Python fixture](../tests/fixtures/cosine.json) gives expected distances for three orientations. Blood tests mirror those cases. Python does not call the engine yet.
+
+## In-memory collections
+
+Each `Store` owns independent collections for a single trusted local caller. Each collection has a fixed positive dimension and nonempty string IDs. Stored vectors must be finite and nonzero to support cosine search. Reads return copies. All data is discarded when the store is dropped.
+
+```blood
+test "store example" {
+    let db = Store.new()
+    db.create_collection("docs", 2u32)?
+    db.insert("docs", "a", [3.0, 4.0])?
+    let original = db.get("docs", "a")?
+    db.update("docs", "a", [1.0, 0.0])?
+    assert original[0] == 3.0
+    assert db.count("docs")? == 1
+    db.delete("docs", "a")?
+    db.drop_collection("docs")?
+}
+```
+
+Insert rejects duplicate IDs. Update and delete require an existing ID. Validation runs before writes so failed updates preserve the old vector. Dropping a collection discards all of its records. See [store tests](src/store_tests.blood) for error handling.
