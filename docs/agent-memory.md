@@ -26,7 +26,34 @@ One worker owns each directory. For a single scope use `with AgentMemory(agent_i
 
 ## Choose an embedding provider
 
-The offline default counts case-folded words in 512 hashed buckets. It needs no model, can collide and cannot reliably associate synonyms. For semantic recall pass a callable that maps one string to an iterable of finite floats. For example, if you already have a local sentence embedding model loaded as `model`, use
+The offline default counts case-folded words in 512 hashed buckets. It needs no model, can collide and cannot reliably associate synonyms.
+
+### Ready-made local model
+
+For recall by meaning, install the optional extra from the repository root and pass a `LocalEmbedding`.
+
+```sh
+python3 -m pip install -e './sdk/python[semantic]'
+python3 examples/semantic_memory.py
+```
+
+```python
+from bloodvector import AgentMemory, LocalEmbedding
+
+with AgentMemory("assistant", "abhinab", path="./data", embed=LocalEmbedding()) as memory:
+    memory.remember("I cycle to work every day.")
+    print(memory.recall("How do I commute?", top_k=1)[0].text)
+```
+
+- The model is [potion-base-8M](https://huggingface.co/minishlab/potion-base-8M), MIT licensed, with 256 dimensions. It runs on the CPU without PyTorch.
+- The first `LocalEmbedding()` downloads about 31 MB from Hugging Face into its standard cache. After that it loads from disk without a network. Your text is never uploaded.
+- Create one `LocalEmbedding` and share it between scopes, because each one loads its own copy.
+- The model ID is set for you and names an exact model revision. Memories saved with the word-matching default stay in their own bucket, so `remember` them again to recall them by meaning.
+- It is a small English model that averages word meanings and largely ignores word order and negation, so it still picks a wrong memory sometimes. Ask for several results with `top_k`. Other languages work poorly. Text it does not recognize at all, such as a lone emoji, raises ValueError.
+
+### Your own model
+
+Pass a callable that maps one string to an iterable of finite floats. For example, if you already have a local sentence embedding model loaded as `model`, use
 
 ```python
 with AgentMemory("assistant", "abhinab", path="./data",
@@ -36,7 +63,7 @@ with AgentMemory("assistant", "abhinab", path="./data",
     print(memory.recall("How do I commute?"))
 ```
 
-Use a distinct model ID for each provider, revision and preprocessing scheme. Switching model IDs selects a separate bucket even at the same dimension. To forget an older memory use its original scope. Only the supplied callable can send text to a provider. Choose it accordingly.
+Use a distinct model ID for each provider, revision and preprocessing scheme. A callable with a `model_id` attribute supplies its own. Switching model IDs selects a separate bucket even at the same dimension. To forget an older memory use its original scope. Only the supplied callable can send text to a provider. Choose it accordingly.
 
 ## Retrieval rules
 
