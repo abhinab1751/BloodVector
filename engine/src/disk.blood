@@ -44,6 +44,17 @@ priv fn append_record(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.s
 }
 
 /// Once I/O starts, any error requires replay before the handle can be reused.
+priv fn persist(mut db: DiskStore, payload: [u8])
+    needs { std.sys.Fs } fails { JournalError, StoreError, std.sys.IoError }
+{
+    let bytes = seal(db.next, payload)
+    db.uncertain = true
+    append_record(db.path, bytes)?
+    apply_record(mut db.memory, payload)?
+    db.next = db.next + 1
+    db.uncertain = false
+}
+
 priv fn commit(mut db: DiskStore, op: u8, name: str, id: str, dim: u32, values: [f32])
     needs { std.sys.Fs } fails { std.sys.IoError, JournalError, StoreError }
 {
@@ -87,6 +98,18 @@ pub fn DiskStore.insert(mut db: DiskStore, name: str, id: str, values: [f32])
     needs { std.sys.Fs } fails { std.sys.IoError, JournalError, StoreError }
 {
     commit(mut db, INSERT, name, id, 0, values)?
+}
+
+/// Save every record with one journal frame and one sync. If any record is
+/// invalid, none are saved. After a crash, either all are present or none.
+pub fn DiskStore.insert_many(mut db: DiskStore, name: str, records: [Record])
+    needs { std.sys.Fs } fails { std.sys.IoError, JournalError, StoreError }
+{
+    ready(db)?
+    if name.len() == 0 { fail .EmptyName }
+    check_batch(db.memory, name, records)?
+    if records.len() == 0 { return }
+    persist(mut db, batch_payload(name, records))?
 }
 
 pub fn DiskStore.update(mut db: DiskStore, name: str, id: str, values: [f32])

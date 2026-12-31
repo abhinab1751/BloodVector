@@ -2,13 +2,15 @@
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
+from unittest.mock import patch
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "sdk/python/src"))
 
-from bloodvector import BloodVector, BloodVectorError, WorkerError
+from bloodvector import BloodVector, BloodVectorError, WorkerError, client
 
 
 class SDKTest(unittest.TestCase):
@@ -88,6 +90,47 @@ class SDKTest(unittest.TestCase):
             return db.get("docs", str(i))[0]
         with ThreadPoolExecutor(max_workers=4) as pool:
             self.assertEqual(list(pool.map(roundtrip, range(16))), list(range(16)))
+
+    def test_insert_many(self):
+        db = self.db
+        db.insert_many("docs", ((f"id-{i}", [i, 1]) for i in range(1000)))
+        db.insert_many("docs", [])
+        with self.assertRaisesRegex(BloodVectorError, "RecordExists"):
+            db.insert_many("docs", [("new", [1, 2]), ("id-7", [1, 2])])
+        with self.assertRaisesRegex(BloodVectorError, "DimensionMismatch"):
+            db.insert_many("docs", [("new", [1, 2]), ("short", [1])])
+        with self.assertRaisesRegex(BloodVectorError, "MissingCollection"):
+            db.insert_many("missing", [("new", [1, 2])])
+        with patch.object(client, "_MAX_FRAME", 100), self.assertRaisesRegex(ValueError, "smaller batches"):
+            db.insert_many("docs", ((f"new-{i}", [1, 2]) for i in range(10)))
+        db.close()
+        with BloodVector(self.path) as reopened:
+            self.assertEqual(reopened.count("docs"), 1000)
+            self.assertEqual(reopened.get("docs", "id-999"), [999, 1])
+
+    def test_kill_during_batches_keeps_whole_batches(self):
+        """Every acknowledged batch survives, and no batch is ever half saved."""
+        self.db.create_collection("wide", 384)
+        self.db.checkpoint()
+        self.db.close()
+        size = 500
+        for attempt in range(8):
+            with BloodVector(self.path) as db:
+                start = db.count("wide")
+                threading.Timer(0.05 + attempt * 0.013, db._process.kill).start()
+                saved = 0
+                try:
+                    while True:
+                        first = start + saved * size
+                        db.insert_many("wide", [(str(first + i), [1.0 + i] * 384) for i in range(size)])
+                        saved += 1
+                except WorkerError:
+                    pass
+            with BloodVector(self.path) as db:
+                count = db.count("wide")
+                self.assertIn(count - start, (saved * size, (saved + 1) * size))
+                if count:
+                    self.assertEqual(db.get("wide", str(count - 1)), [500.0] * 384)
 
     def test_worker_exit(self):
         self.db.insert("docs", "saved", [1, 2])

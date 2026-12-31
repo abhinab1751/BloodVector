@@ -11,6 +11,12 @@ priv struct Collection {
     rows: Map<str, Vec<f32>>,
 }
 
+/// One row of a batch insert.
+pub struct Record {
+    pub id: str,
+    pub values: Vec<f32>,
+}
+
 /// Single-owner in-memory store for trusted local callers.
 pub struct Store {
     priv memories: Map<str, Vec<Memory>>,
@@ -87,6 +93,23 @@ priv fn Store.write(mut db: Store, name: str, id: str, values: [f32], replace: b
 
 pub fn Store.insert(mut db: Store, name: str, id: str, values: [f32]) fails { StoreError } {
     db.write(name, id, values, false)?
+}
+
+// Accept or reject a whole batch before anything is written.
+priv fn check_batch(db: Store, name: str, records: [Record]) fails { StoreError } {
+    let collection = db.collections.values_view()[db.slot(name)?]
+    let seen = Set.new<str>()
+    for record in records {
+        if record.id.len() == 0 { fail .EmptyId }
+        if collection.rows.contains(record.id) || !seen.insert(record.id.clone()) { fail .RecordExists }
+        validate_values(record.values, collection.dimension)?
+    }
+}
+
+/// Insert every record, or none of them if any is invalid.
+pub fn Store.insert_many(mut db: Store, name: str, records: [Record]) fails { StoreError } {
+    check_batch(db, name, records)?
+    for record in records { db.insert(name, record.id, record.values)? }
 }
 
 pub fn Store.update(mut db: Store, name: str, id: str, values: [f32]) fails { StoreError } {
