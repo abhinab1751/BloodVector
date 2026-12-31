@@ -1,6 +1,6 @@
 # Agent memory
 
-Run `python3 scripts/build_worker.py` after upgrading, then `python3 -m pip install -e ./sdk/python` and `python3 examples/agent_memory.py`. The BV03 client rejects older workers. Back up any existing data before upgrading. The current reader accepts earlier vector records. Older binaries cannot replay memory records.
+Run `python3 scripts/build_worker.py` after upgrading, then `python3 -m pip install -e ./sdk/python` and `python3 examples/agent_memory.py`. The BV04 client rejects older workers. Back up any existing data before upgrading. The current reader accepts earlier vector records. Older binaries cannot replay memory records.
 
 ## Share one worker
 

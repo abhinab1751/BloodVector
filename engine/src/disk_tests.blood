@@ -132,3 +132,36 @@ test "disk write failure blocks further use until reopen" {
         assert db.count("docs")? == 1
     }
 }
+
+@tag("disk")
+test "disk batch uses one frame and survives reopen and checkpoint" {
+    provide { std.sys.SystemFs } {
+        let dir = scratch("batch")?
+        defer std.sys.Fs.remove_tree(dir)?
+        populate(dir)?
+        let records = [Record { id: "b", values: [1.0f32, 0.0].to_vec() }, Record { id: "c", values: [0.0f32, 1.0].to_vec() }]
+        {
+            let db = DiskStore.open(dir)?
+            defer DiskStore.close(move db)
+            let next = db.next
+            db.insert_many("docs", records)?
+            assert db.next == next + 1
+            let before = std.sys.Fs.read("$dir/vectors.wal")?
+            let rejected = false
+            db.insert_many("docs", records) catch { StoreError.RecordExists => { rejected = true }, _ => ? }
+            assert rejected
+            db.insert_many("docs", Vec.new<Record>())?
+            assert std.sys.Fs.read("$dir/vectors.wal")? == before
+        }
+        {
+            let db = DiskStore.open(dir)?
+            defer DiskStore.close(move db)
+            assert db.count("docs")? == 3
+            db.checkpoint(0)?
+        }
+        let db = DiskStore.open(dir)?
+        defer DiskStore.close(move db)
+        assert db.count("docs")? == 3
+        assert db.get("docs", "c")?[1] == 1.0
+    }
+}

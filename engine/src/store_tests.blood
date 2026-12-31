@@ -103,3 +103,22 @@ test "map growth and deletion preserve surviving IDs" {
         assert db.get("vectors", "key-$i")?[0] == i.to_f32() + 1.0
     }
 }
+
+test "a batch with any invalid record inserts nothing" {
+    let db = Store.new()
+    db.create_collection("x", 1u32)?
+    db.insert("x", "old", [1.0])?
+    let good = Record { id: "a", values: [2.0f32].to_vec() }
+    let errors: u32 = 0
+    db.insert_many("x", [good.clone(), Record { id: "old", values: [3.0f32].to_vec() }]) catch { StoreError.RecordExists => { errors = errors + 1 }, _ => ? }
+    db.insert_many("x", [good.clone(), good.clone()]) catch { StoreError.RecordExists => { errors = errors + 1 }, _ => ? }
+    db.insert_many("x", [good.clone(), Record { id: "", values: [3.0f32].to_vec() }]) catch { StoreError.EmptyId => { errors = errors + 1 }, _ => ? }
+    db.insert_many("x", [good.clone(), Record { id: "b", values: [0.0f32].to_vec() }]) catch { StoreError.ZeroNorm => { errors = errors + 1 }, _ => ? }
+    db.insert_many("x", [good.clone(), Record { id: "b", values: [1.0f32, 2.0].to_vec() }]) catch { StoreError.DimensionMismatch => { errors = errors + 1 }, _ => ? }
+    db.insert_many("y", [good.clone()]) catch { StoreError.MissingCollection => { errors = errors + 1 }, _ => ? }
+    assert errors == 6
+    assert db.count("x")? == 1
+    db.insert_many("x", [good.clone(), Record { id: "b", values: [3.0f32].to_vec() }])?
+    assert db.count("x")? == 3
+    assert db.get("x", "b")?[0] == 3.0
+}

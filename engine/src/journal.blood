@@ -8,6 +8,8 @@ priv const DROP: u8 = 2
 priv const INSERT: u8 = 3
 priv const UPDATE: u8 = 4
 priv const DELETE: u8 = 5
+// 16 to 18 are agent memory operations.
+priv const INSERT_MANY: u8 = 19
 
 priv fn header() -> Vec<u8> {
     let out = Vec.new<u8>()
@@ -38,6 +40,39 @@ priv fn frame(seq: u64, op: u8, name: str, id: str, dim: u32, values: [f32]) -> 
     seal(seq, payload)
 }
 
+// One frame holds the whole batch, so its checksum covers every record and a
+// torn write drops all of them.
+priv fn batch_payload(name: str, records: [Record]) -> Vec<u8> {
+    let payload = Vec.new<u8>()
+    payload.push(INSERT_MANY)
+    put_text(mut payload, name)
+    payload.push_u64_le(records.len())
+    for record in records {
+        put_text(mut payload, record.id)
+        payload.push_u64_le(record.values.len())
+        for x in record.values { payload.push_u32_le(x.to_bits()) }
+    }
+    payload
+}
+
+priv fn records_from(mut r: std.bytes.Reader) -> Vec<Record> fails { JournalError } {
+    let count = number(mut r)?
+    let records = Vec.new<Record>()
+    for _ in 0..count {
+        let id = read_text(mut r)?
+        let n = number(mut r)?
+        if n > r.remaining() / 4 { fail .Corrupt }
+        let values = Vec.with_capacity<f32>(n)
+        for _ in 0..n {
+            let .Some(bits) = r.u32_le() else { fail .Corrupt }
+            values.push(std.f32.from_bits(bits))
+        }
+        records.push(Record { id, values })
+    }
+    finish(r)?
+    records
+}
+
 priv fn seal(seq: u64, payload: [u8]) -> Vec<u8> {
     let out = Vec.new<u8>()
     out.push_u64_le(seq)
@@ -60,6 +95,8 @@ priv fn apply_record(mut db: Store, bytes: [u8]) fails { JournalError, StoreErro
     if op == CREATE {
         let .Some(dim) = r.u32_le() else { fail .Corrupt }
         db.create_collection(name, dim)?
+    } else if op == INSERT_MANY {
+        db.insert_many(name, records_from(mut r)?)?
     } else if op == DROP {
         db.drop_collection(name)?
     } else if op == DELETE {

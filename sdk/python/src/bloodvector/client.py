@@ -1,4 +1,4 @@
-"""Synchronous BV03 client. No network listener or Python database fallback."""
+"""Synchronous BV04 client. No network listener or Python database fallback."""
 
 import os
 from pathlib import Path
@@ -99,7 +99,7 @@ class BloodVector:
         )
         self._cleanup = weakref.finalize(self, _shutdown, self._process)
         try:
-            if self._receive() != b"BV03":
+            if self._receive() != b"BV04":
                 raise WorkerError("Incompatible worker. Rebuild it from this checkout.")
         except BaseException:
             self.close()
@@ -163,6 +163,22 @@ class BloodVector:
 
     def insert(self, name: str, record_id: str, vector: Iterable[float]) -> None:
         self._request(3, _text(name), _text(record_id), _vector(vector))
+
+    def insert_many(self, name: str, records: Iterable[tuple[str, Iterable[float]]]) -> None:
+        """Save (record_id, vector) pairs with one disk sync. Saves all of them or none.
+
+        One call can send up to 64 MiB, about 40,000 vectors of 384 dimensions.
+        """
+        rows = []
+        size = 0
+        for record_id, vector in records:
+            data = _vector(vector)
+            row = _text(record_id) + _uint(len(data) // 4) + data
+            size += len(row)
+            if size > _MAX_FRAME:
+                raise ValueError("batch exceeds 64 MiB. Split it into smaller batches")
+            rows.append(row)
+        self._request(19, _text(name), _uint(len(rows)), *rows)
 
     def update(self, name: str, record_id: str, vector: Iterable[float]) -> None:
         self._request(4, _text(name), _text(record_id), _vector(vector))

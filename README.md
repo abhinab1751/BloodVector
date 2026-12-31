@@ -67,6 +67,21 @@ doc1 0.008
 doc2 0.735
 ```
 
+To load many vectors, pass them to `insert_many` in batches. Each batch is synced to disk once, and is saved completely or not at all.
+
+```python
+rows = [(f"doc{i}", [1.0, i, 0.5]) for i in range(5000)]
+with BloodVector("./many") as db:
+    db.create_collection("documents", dimension=3)
+    for i in range(0, len(rows), 1000):
+        db.insert_many("documents", rows[i:i + 1000])
+    print(db.count("documents"))
+```
+
+```text
+5000
+```
+
 See the [Python SDK](sdk/python/README.md) for every call and the [agent memory guide](docs/agent-memory.md) for filters, expiry, ranking and embeddings.
 
 ## How it works
@@ -114,7 +129,8 @@ This is a single run with 384-dimensional synthetic clustered vectors, 100 queri
 
 Know these costs before you rely on it:
 
-- **Loading is slow on a Mac.** Each insert is synced to disk on its own. Loading the 100,000 vectors took 8.5 minutes (195 per second), and building the index took another 2.3 minutes.
+- **Load in batches.** `insert` syncs every vector to disk on its own. On the same Mac, loading the 100,000 vectors that way took 8.5 minutes (195 per second). With `insert_many` and 1,000 vectors per batch, it took 2.0 seconds (48,987 per second).
+- **Building the index takes time.** It took 2.3 minutes for the 100,000 vectors.
 - **Recall depends on your data.** On uniformly random vectors, which have no clusters to follow, HNSW with `ef_search=96` found only 49.1% of the true top 10 at 10,000 rows on [Linux](benchmarks/baseline/diverse-links/README.md). Test with your own embeddings, or use exact search.
 
 To run the same test, [build from source](#build-from-source) and then:
