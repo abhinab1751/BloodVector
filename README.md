@@ -2,6 +2,7 @@
 
 [![Tests](https://github.com/abhinab1751/BloodVector/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/abhinab1751/BloodVector/actions/workflows/tests.yml?query=branch%3Amain)
 [![Wheels](https://github.com/abhinab1751/BloodVector/actions/workflows/wheels.yml/badge.svg?branch=main)](https://github.com/abhinab1751/BloodVector/actions/workflows/wheels.yml?query=branch%3Amain)
+[![PyPI](https://img.shields.io/pypi/v/bloodvector.svg)](https://pypi.org/project/bloodvector/)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **Local memory for AI agents, on a vector database written from scratch.** The storage engine and search index are written in [Blood](https://github.com/anomalyco/blood), a compiled language. You use them from Python, with no server to run and no API key.
@@ -29,22 +30,21 @@ I prefer Python for development.
 - **Your choice of embeddings.** Start with built-in word matching, add a [small local model](docs/agent-memory.md#ready-made-local-model) to recall by meaning, or pass your own function.
 
 > [!NOTE]
-> BloodVector is an early, experimental release. Keep backups of important data. It is not on PyPI yet.
+> BloodVector is an alpha release. Expect changes between versions, and don't make it the only copy of important data.
 
 ## Quick start
 
 You need Python 3.10+ on an Apple silicon Mac (macOS 15 or later) or 64-bit Linux ([supported systems](sdk/python/README.md)).
 
-1. Sign in to GitHub and open the latest [successful Wheels run](https://github.com/abhinab1751/BloodVector/actions/workflows/wheels.yml?query=branch%3Amain+is%3Asuccess). Under **Artifacts**, download `wheel-macos-arm64`, `wheel-linux-x86_64` or `wheel-linux-arm64`, and unzip it.
-2. In the folder with the `.whl` file, install it in a virtual environment. The compiled engine is inside, so you don't need the Blood compiler.
+1. Install it in a virtual environment. The compiled engine is inside, so you don't need the Blood compiler.
 
    ```sh
    python3 -m venv .venv
    source .venv/bin/activate
-   python3 -m pip install ./bloodvector-*.whl
+   python3 -m pip install bloodvector
    ```
 
-3. Save the example above as `quickstart.py` and run `python3 quickstart.py`. It creates a `data` folder that holds the memories.
+2. Save the example above as `quickstart.py` and run `python3 quickstart.py`. It creates a `data` folder that holds the memories.
 
 You can also [build from source](#build-from-source).
 
