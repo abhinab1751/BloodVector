@@ -43,4 +43,4 @@ See the [scalability suite](benchmarks/README.md) and [Linux measurements](bench
 | [benchmarks](benchmarks) | Performance and correctness experiments |
 | [docs](docs/architecture.md) | System design and scaling decisions |
 
-Run checks before submitting changes. Keep generated databases under `data/` and use synthetic records in examples.
+Run checks before submitting changes. GitHub Actions runs the [same checks](.github/workflows/tests.yml) on every pull request and every push to main. Keep generated databases under `data/` and use synthetic records in examples.
