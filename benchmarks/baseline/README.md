@@ -2,6 +2,8 @@
 
 31 December 2026 · Linux x86-64 virtual machine · Intel Xeon Platinum 8573C reported by guest · Blood 0.0.28 release worker · Python 3.12.16 · NumPy 2.3.5 · psutil 7.2.2
 
+**Update:** the HNSW rows below predate a change to link selection. See the [current HNSW measurements](diverse-links/README.md), which reach 96.9% recall at 100K rows. Exact search and the comparison libraries are unaffected.
+
 **At 100K rows the best measured graph recall was 78.9%**, below the 95% target. Building the graph took 144.67 seconds. At ef_search 96 it delivered 3.91 ms p95 while the exact path delivered 121.68 ms p95 with full recall. Investigate graph connectivity and tune construction before depending on approximate retrieval for high-recall workloads.
 
 ## What to choose

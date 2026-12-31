@@ -20,7 +20,7 @@ priv fn measure() needs { std.sys.Clock, std.sys.Stdio } fails { StoreError, Vec
     let started = std.sys.Clock.now()
     db.build_hnsw("bench", HnswConfig {})?
     let elapsed = std.sys.Clock.now() - started
-    std.sys.Stdio.eprintln("2000 x 32, 100 queries, k=10, M=12, efConstruction=80, build_ns=$elapsed")
+    std.sys.Stdio.eprintln("2000 x 32, 100 queries, k=10, M=12, efConstruction=200, build_ns=$elapsed")
     let query_seed = seed
     let widths: [u64; 3] = [16, 48, 96]
     for ef in widths {
