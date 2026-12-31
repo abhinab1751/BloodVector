@@ -1,0 +1,6 @@
+namespace bloodvector
+
+/// A collection has a fixed positive dimension.
+pub fn accepts_dimension(expected: u32, actual: u32) -> bool {
+    expected != 0u32 && expected == actual
+}

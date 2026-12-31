@@ -1,0 +1,9 @@
+{
+  "query": [1, 0, 0],
+  "records": {
+    "opposite": [-1, 0, 0],
+    "parallel": [2, 0, 0],
+    "orthogonal": [0, 1, 0]
+  },
+  "expected": [["parallel", 0], ["orthogonal", 1], ["opposite", 2]]
+}
