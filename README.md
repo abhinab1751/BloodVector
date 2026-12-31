@@ -28,6 +28,10 @@ cd engine
 blood test
 ```
 
+## Measure search performance
+
+See the [scalability suite](benchmarks/README.md) and [Linux measurements](benchmarks/baseline/README.md) for exact search, HNSW, concurrent SDK calls and local comparison libraries. The results depend on the vector distribution and hardware.
+
 ## Repository guide
 
 | Directory | Purpose |

@@ -110,3 +110,17 @@ class MemoryTests(unittest.TestCase):
             self.assertTrue(reopened.forget(key))
         with AgentMemory("assistant", "alex", path=self.path) as reopened:
             self.assertEqual(reopened.recall("survives"), [])
+
+    def test_bounded_ranking_matches_full_filtered_sort(self):
+        memory = self.memory(embed=lambda _: [1], model_id="ties")
+        expected = []
+        for i in range(73):
+            priority = (i * 3 % 7) / 7
+            group = str(i % 2)
+            key = memory.remember(f"entry {i}", metadata={"group": group}, importance=priority)
+            if group == "1":
+                expected.append((-priority, key))
+        expected.sort()
+        for k in [1, 3, 8, 35, 100]:
+            hits = memory.recall("q", top_k=k, filters={"group": "1"})
+            self.assertEqual([h.memory_id for h in hits], [key for _, key in expected[:k]])

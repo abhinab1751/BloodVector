@@ -20,7 +20,7 @@ Each Python client starts one Blood executable with its working directory set to
 
 ## Agent memory
 
-Blood keeps a separate memory bucket per length-prefixed agent, user and model tuple. The Python client supplies the embedding and current time. The worker filters the bucket before scoring, then sorts eligible matches by score and memory ID. A single journal frame commits each memory with its embedding. Checkpoints rewrite retained memories. See [usage and limitations](agent-memory.md).
+Blood keeps a separate memory bucket per length-prefixed agent, user and model tuple. The Python client supplies the embedding and current time. The worker filters the bucket before scoring, then retains the top K in a bounded heap and sorts those by score and memory ID. A single journal frame commits each memory with its embedding. Checkpoints rewrite retained memories. See [usage and limitations](agent-memory.md).
 
 ## Retrieval goals
 
@@ -32,7 +32,7 @@ The current [DiskStore](../engine/README.md#disk-storage) locks one directory, s
 
 ## Scaling decisions
 
-- Compare opt-in HNSW recall and latency with exact scans. Build after bulk writes. Graphs are per collection and invalidated on mutation.
+- Compare opt-in HNSW recall and latency with exact scans. Build after bulk writes. Append-only changes use a bounded exact scan alongside the graph. Updates, deletions and suffix overflow drop the graph for that collection.
 - Add a gateway when applications need shared state. Authenticate requests and enforce namespace access at the gateway and worker.
 - Add replication for availability. Partition by tenant and namespace when a single node cannot handle the workload. Merge ranked shard results at the coordinator.
 

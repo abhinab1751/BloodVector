@@ -70,7 +70,14 @@ priv fn Store.write(mut db: Store, name: str, id: str, values: [f32], replace: b
     if exists && !replace { fail .RecordExists }
     if !exists && replace { fail .MissingRecord }
     validate_values(values, db.collections.values_view()[i].dimension)?
-    let _ = db.indexes.remove(name)
+    // Map insertions append positions. Existing graph offsets remain valid
+    // until a replacement, removal or an oversized unindexed suffix.
+    if !replace && db.indexes.contains(name) {
+        let n = db.collections.values_view()[i].rows.len()
+        if !can_append(db, name, n) { let _ = db.indexes.remove(name) }
+    } else if replace {
+        let _ = db.indexes.remove(name)
+    }
     db.collections.with_value_mut(i) { collection =>
         let copy = Vec.with_capacity<f32>(values.len())
         for x in values { copy.push(x) }

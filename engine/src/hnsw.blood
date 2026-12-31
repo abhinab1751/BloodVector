@@ -172,6 +172,15 @@ pub fn Store.build_hnsw(mut db: Store, name: str, config: HnswConfig)
     db.indexes.insert(name.clone(), move graph)
 }
 
+// Limit the extra scan to 10% of the indexed prefix (at least one, at most 1024).
+priv fn can_append(db: Store, name: str, n: u64) -> bool {
+    let .Some(g) = db.indexes.get_view(name) else { return false }
+    let prefix = g.nodes.len()
+    if prefix == 0 || n < prefix { return false }
+    let tail = n - prefix
+    tail < 1024 && (tail == 0 || tail < prefix / 10)
+}
+
 pub fn Store.has_hnsw(db: Store, name: str) -> bool { db.indexes.contains(name) }
 
 /// Exact fallback for absent indexes, exhaustive requests or insufficient hits.
@@ -186,9 +195,13 @@ pub fn Store.search_hnsw(db: Store, name: str, query: [f32], k: u64, ef_search: 
     let ids = cols[i].rows.keys_view()
     let rows = cols[i].rows.values_view()
     let ef = if ef_search < k { k } else { ef_search }
-    if k == 0 || ef >= ids.len() { return db.search(name, query, k)? }
+    if k == 0 || ef >= g.nodes.len() { return db.search(name, query, k)? }
     let start = descend(g, ids, rows, query, 0)?
     let best = expand_layer(g, ids, rows, query, 0, start, ef)?
+    // Newly appended rows compete on exact distance with graph candidates.
+    for j in g.nodes.len()..rows.len() {
+        offer(mut best, ef, distance_at(rows, query, j)?, ids)
+    }
     if best.len() < k { return db.search(name, query, k)? }
     ranked_hits(mut best, ids, k)
 }

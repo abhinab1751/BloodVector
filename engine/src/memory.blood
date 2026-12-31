@@ -124,6 +124,36 @@ priv fn persist_memory(mut db: DiskStore, payload: [u8])
 @derive(Copy)
 priv struct RankedMemory { index: u64, score: f64, distance: f64 }
 
+priv fn lower_rank(a: RankedMemory, b: RankedMemory, rows: [Memory]) -> bool {
+    a.score < b.score || (a.score == b.score && rows[a.index].id > rows[b.index].id)
+}
+
+// The lowest ranked retained result is at the root. Apply filters first.
+priv fn keep_memory(mut heap: Vec<RankedMemory>, rows: [Memory], k: u64, item: RankedMemory) {
+    if heap.len() < k {
+        heap.push(item)
+        loop (i: u64 = heap.len() - 1) {
+            if i == 0 { return }
+            let parent = (i - 1) / 2
+            if !lower_rank(heap[i], heap[parent], rows) { return }
+            heap.swap(i, parent)
+            continue(parent)
+        }
+    }
+    if !lower_rank(heap[0], item, rows) { return }
+    heap[0] = item
+    loop (i: u64 = 0) {
+        let child = 2 * i + 1
+        if child >= k { return }
+        if child + 1 < k && lower_rank(heap[child + 1], heap[child], rows) {
+            child = child + 1
+        }
+        if !lower_rank(heap[child], heap[i], rows) { return }
+        heap.swap(i, child)
+        continue(child)
+    }
+}
+
 priv fn recall_memories(db: Store, scope: str, mut r: std.bytes.Reader)
     -> Vec<u8> fails { JournalError, StoreError, VectorError }
 {
@@ -145,7 +175,7 @@ priv fn recall_memories(db: Store, scope: str, mut r: std.bytes.Reader)
         let age = if now > rows[i].created { now - rows[i].created } else { 0u64 }
         let recent = 1.0 / (1.0 + age.to_f64() / 604800000.0)
         let score = 0.8 * (1.0 - distance / 2.0) + 0.15 * rows[i].importance + 0.05 * recent
-        ranked.push(RankedMemory { index: i, score, distance })
+        keep_memory(mut ranked, rows.view_of(), k, RankedMemory { index: i, score, distance })
     }
     ranked.sort_by { a, b =>
         if a.score > b.score { .Less }

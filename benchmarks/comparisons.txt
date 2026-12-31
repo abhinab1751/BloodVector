@@ -1,0 +1,4 @@
+-r requirements.txt
+faiss-cpu==1.16.1
+chromadb==1.5.9
+qdrant-client==1.21.0
