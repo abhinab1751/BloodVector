@@ -23,6 +23,7 @@ I prefer Python for development.
 ```
 
 - **Agent memory.** Store text with metadata, importance and an expiry time. Each agent and user pair has its own memories.
+- **Works with AI apps.** A [local MCP server](docs/mcp.md) lets apps such as Claude and Cursor share one memory, with no code.
 - **Durable writes.** Every write is checksummed and synced to a journal before it is acknowledged. A [crash test](tests/crash_recovery.py) kills the process after acknowledged writes and checks that they are still there.
 - **Exact and approximate search.** Exact cosine search is the default. An HNSW graph index, also written from scratch, is there for larger collections.
 - **Your choice of embeddings.** Start with built-in word matching, add a [small local model](docs/agent-memory.md#ready-made-local-model) to recall by meaning, or pass your own function.
@@ -46,6 +47,10 @@ You need Python 3.10+ on an Apple silicon Mac (macOS 15 or later) or 64-bit Linu
 3. Save the example above as `quickstart.py` and run `python3 quickstart.py`. It creates a `data` folder that holds the memories.
 
 You can also [build from source](#build-from-source).
+
+## Connect it to AI apps
+
+Claude, Cursor and other apps that support MCP can use BloodVector as their long-term memory. Follow the [setup guide](docs/mcp.md), then tell one app "Remember that I cycle to work every day" and ask another how you commute.
 
 ## Use it as a vector database
 
@@ -171,7 +176,7 @@ cd engine && blood check && blood lint && blood test
 | [tests](tests) | Python, contract and crash recovery tests |
 | [examples](examples) | Small scripts that run offline, plus one that downloads the local model |
 | [benchmarks](benchmarks) | Benchmark scripts and saved results |
-| [docs](docs) | Agent memory, architecture and [releasing](docs/releasing.md) |
+| [docs](docs) | Agent memory, [AI app setup](docs/mcp.md), architecture and [releasing](docs/releasing.md) |
 
 Keep generated databases under `data/` and use synthetic records in examples.
 
