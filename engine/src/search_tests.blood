@@ -1,0 +1,120 @@
+namespace bloodvector
+
+test "search ranks the shared cosine fixture and caps k" {
+    let db = Store.new()
+    db.create_collection("docs", 3u32)?
+    db.insert("docs", "opposite", [-1.0, 0.0, 0.0])?
+    db.insert("docs", "parallel", [2.0, 0.0, 0.0])?
+    db.insert("docs", "orthogonal", [0.0, 1.0, 0.0])?
+    let hits = db.search("docs", [1.0, 0.0, 0.0], 1000000000)?
+    assert hits.len() == 3
+    assert hits[0].record_id == "parallel" && hits[0].distance == 0.0
+    assert hits[1].record_id == "orthogonal" && hits[1].distance == 1.0
+    assert hits[2].record_id == "opposite" && hits[2].distance == 2.0
+}
+
+test "ties across the cutoff favor smaller IDs regardless of insertion order" {
+    let db = Store.new()
+    db.create_collection("x", 1u32)?
+    for key in ["z", "c", "a", "b"] {
+        db.insert("x", key, [1.0])?
+    }
+    let hits = db.search("x", [1.0], 2)?
+    assert hits.len() == 2
+    assert hits[0].record_id == "a" && hits[1].record_id == "b"
+    assert db.search("x", [1.0], 1)?[0].record_id == "a"
+}
+
+test "empty collection and zero k return no hits" {
+    let db = Store.new()
+    db.create_collection("x", 1u32)?
+    assert db.search("x", [1.0], 5)?.len() == 0
+    db.insert("x", "a", [1.0])?
+    assert db.search("x", [1.0], 0)?.len() == 0
+}
+
+test "search observes edits and deletes in only the named collection" {
+    let db = Store.new()
+    db.create_collection("x", 2u32)?
+    db.create_collection("y", 2u32)?
+    db.insert("y", "unrelated", [1.0, 0.0])?
+    db.insert("x", "a", [1.0, 0.0])?
+    db.insert("x", "b", [0.0, 1.0])?
+    let first = db.search("x", [1.0, 0.0], 1)?
+    db.update("x", "a", [-1.0, 0.0])?
+    assert db.search("x", [1.0, 0.0], 1)?[0].record_id == "b"
+    db.delete("x", "b")?
+    let last = db.search("x", [1.0, 0.0], 5)?
+    assert last.len() == 1 && last[0].distance == 2.0
+    assert first[0].record_id == "a" && first[0].distance == 0.0
+}
+
+test "search validates before early returns" {
+    let db = Store.new()
+    db.create_collection("x", 1u32)?
+    let nan = std.f32.from_bits(0x7fc00000u32)
+    let errors: u32 = 0
+    let _ = db.search("missing", [1.0], 1) catch {
+        StoreError.MissingCollection => {
+            errors = errors + 1
+            Vec.new<SearchHit>()
+        },
+        _ => ?
+    }
+    let _ = db.search("x", [1.0, 2.0], 0) catch {
+        StoreError.DimensionMismatch => {
+            errors = errors + 1
+            Vec.new<SearchHit>()
+        },
+        _ => ?
+    }
+    let _ = db.search("x", [0.0], 2) catch {
+        StoreError.ZeroNorm => {
+            errors = errors + 1
+            Vec.new<SearchHit>()
+        },
+        _ => ?
+    }
+    let _ = db.search("x", [nan], 2) catch {
+        StoreError.NonFinite => {
+            errors = errors + 1
+            Vec.new<SearchHit>()
+        },
+        _ => ?
+    }
+    assert errors == 4
+}
+
+test "bounded heap matches a full sort across sizes and queries" {
+    let db = Store.new()
+    db.create_collection("samples", 3u32)?
+    for i in 0..97 {
+        let x = ((i * 13) % 17).to_f32() - 8.0
+        let y = ((i * 7) % 11).to_f32() - 5.0
+        db.insert("samples", "id-$i", [x, y, 1.0])?
+    }
+    for q in 0..3 {
+        let query: [f32; 3] = [q.to_f32(), 1.0, -1.0]
+        let reference = Vec.new<SearchHit>()
+        for i in 0..97 {
+            let key = "id-$i"
+            let distance = cosine_distance(query, db.get("samples", key)?)?
+            reference.push(SearchHit { record_id: key, distance })
+        }
+        reference.sort_by { a, b =>
+            if a.distance < b.distance { .Less }
+            else if a.distance > b.distance { .Greater }
+            else { a.record_id.cmp(b.record_id) }
+        }
+        let sizes: [u64; 9] = [0, 1, 2, 3, 8, 31, 96, 97, 123]
+        for k in sizes {
+            let hits = db.search("samples", query, k)?
+            let expected = if k < 97 { k } else { 97 }
+            assert hits.len() == expected
+            for j in 0..expected {
+                assert hits[j].record_id == reference[j].record_id
+                assert hits[j].distance == reference[j].distance
+            }
+        }
+    }
+}

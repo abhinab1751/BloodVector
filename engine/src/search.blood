@@ -1,0 +1,78 @@
+namespace bloodvector
+
+/// Owned result. Smaller cosine distances rank first, then smaller IDs.
+pub struct SearchHit {
+    pub record_id: str,
+    pub distance: f64,
+}
+
+@derive(Copy)
+priv struct Candidate {
+    index: u64,
+    distance: f64,
+}
+
+// Keep indexes into the borrowed key slice. Only clone IDs for final results.
+priv fn worse(a: Candidate, b: Candidate, ids: [str]) -> bool {
+    a.distance > b.distance ||
+        (a.distance == b.distance && ids[a.index] > ids[b.index])
+}
+
+priv fn sift_down(mut heap: Vec<Candidate>, size: u64, ids: [str]) {
+    loop (i: u64 = 0) {
+        let child = 2 * i + 1
+        if child >= size { return }
+        if child + 1 < size && worse(heap[child + 1], heap[child], ids) {
+            child = child + 1
+        }
+        if !worse(heap[child], heap[i], ids) { return }
+        heap.swap(i, child)
+        continue(child)
+    }
+}
+
+// A full heap exposes its worst match at the root for constant-time rejection.
+priv fn offer(mut heap: Vec<Candidate>, limit: u64, item: Candidate, ids: [str]) {
+    if heap.len() == limit {
+        if worse(heap[0], item, ids) {
+            heap[0] = item
+            sift_down(mut heap, limit, ids)
+        }
+        return
+    }
+    heap.push(item)
+    loop (i: u64 = heap.len() - 1) {
+        if i == 0 { return }
+        let parent = (i - 1) / 2
+        if !worse(heap[i], heap[parent], ids) { return }
+        heap.swap(i, parent)
+        continue(parent)
+    }
+}
+
+/// Scan the named collection exactly. Validate the query even for k = 0.
+pub fn Store.search(db: Store, name: str, query: [f32], k: u64) -> Vec<SearchHit> fails { StoreError, VectorError } {
+    let slot = db.collections.index_of(name) catch { std.NotFound { .. } => fail StoreError.MissingCollection }
+    let collections = db.collections.values_view()
+    validate_values(query, collections[slot].dimension)?
+    let ids = collections[slot].rows.keys_view()
+    let rows = collections[slot].rows.values_view()
+    let limit = if k < ids.len() { k } else { ids.len() }
+    if limit == 0 { return Vec.new<SearchHit>() }
+    let heap = Vec.with_capacity<Candidate>(limit)
+    for i in 0..ids.len() {
+        let distance = cosine_distance(query, rows[i])?
+        offer(mut heap, limit, Candidate { index: i, distance }, ids)
+    }
+    // Move each worst remaining candidate to the end of the active prefix.
+    for offset in 1..limit {
+        let end = limit - offset
+        heap.swap(0, end)
+        sift_down(mut heap, end, ids)
+    }
+    let hits = Vec.with_capacity<SearchHit>(limit)
+    for item in heap {
+        hits.push(SearchHit { record_id: ids[item.index].clone(), distance: item.distance })
+    }
+    hits
+}

@@ -2,7 +2,7 @@
 
 A local vector database project for AI agents, with a Blood engine and a Python SDK.
 
-**Status** — The Blood engine supports dot product, Euclidean distance, cosine similarity and cosine distance. The first milestone is exact cosine search over user-supplied vectors. Named in-memory collections support insert, get, update and delete. Data lasts only as long as the store. Search, disk persistence and the Python transport are still planned.
+**Status** — The Blood engine supports named in-memory collections, vector insertion, retrieval, updates, deletion and [exact top-K cosine search](engine/README.md#exact-search). Data lasts only as long as the store. Disk persistence and the Python transport are still planned.
 
 ## Run the starter checks
 
