@@ -129,7 +129,7 @@ This is a single run with 384-dimensional synthetic clustered vectors, 100 queri
 
 Know these costs before you rely on it:
 
-- **Load in batches.** `insert` syncs every vector to disk on its own. Loading the 100,000 vectors that way took 8.5 minutes on the Mac (195 per second). The benchmark now uses `insert_many` with 1,000 vectors per batch, which has not been timed on a Mac yet.
+- **Load in batches.** `insert` syncs every vector to disk on its own. On the same Mac, loading the 100,000 vectors that way took 8.5 minutes (195 per second). With `insert_many` and 1,000 vectors per batch, it took 2.0 seconds (48,987 per second).
 - **Building the index takes time.** It took 2.3 minutes for the 100,000 vectors.
 - **Recall depends on your data.** On uniformly random vectors, which have no clusters to follow, HNSW with `ef_search=96` found only 49.1% of the true top 10 at 10,000 rows on [Linux](benchmarks/baseline/diverse-links/README.md). Test with your own embeddings, or use exact search.
 
