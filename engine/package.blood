@@ -1,6 +1,6 @@
 Package {
     name: "bloodvector"
     src: "src"
-    caps: [.Fs]
+    caps: [.Fs, .Stdio]
     test_caps: [.Fs]
 }

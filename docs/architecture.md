@@ -14,7 +14,11 @@ flowchart TD
     C --> G
 ```
 
-## First milestone
+## Local Python transport
+
+Each Python client starts one Blood executable with its working directory set to the requested database. The BV01 protocol uses private stdin/stdout pipes with one request in flight, 64-bit little-endian frame lengths, UTF-8 identifiers, float32 vectors and float64 distances. The maximum frame payload is 64 MiB. The client serializes calls and never automatically retries writes. The worker owns the directory lock, journal and indexes.
+
+## Retrieval goals
 
 Accept fixed-size vectors in named collections. Filter by namespace and exclude deleted or expired records. Rank by increasing cosine distance with record ID as the tie breaker. Check the results against the [synthetic fixture](../tests/fixtures/cosine.json).
 

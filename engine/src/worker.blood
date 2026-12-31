@@ -1,0 +1,182 @@
+namespace bloodvector
+
+// Private pipe protocol BV01. One request in flight, little-endian fields.
+priv const MAX_FRAME: u64 = 67108864
+
+priv fn number(mut r: std.bytes.Reader) -> u64 fails { JournalError } {
+    let .Some(n) = r.u64_le() else { fail .Corrupt }
+    n
+}
+
+priv fn finish(r: std.bytes.Reader) fails { JournalError } {
+    if r.remaining() != 0 { fail .Corrupt }
+}
+
+priv fn floats(mut r: std.bytes.Reader) -> Vec<f32> fails { JournalError } {
+    if r.remaining() % 4 != 0 { fail .Corrupt }
+    let count = r.remaining() / 4
+    let values = Vec.with_capacity<f32>(count)
+    for _ in 0..count {
+        let .Some(bits) = r.u32_le() else { fail .Corrupt }
+        values.push(std.f32.from_bits(bits))
+    }
+    values
+}
+
+priv fn dispatch(mut db: DiskStore, request: [u8]) -> Vec<u8>
+    needs { std.sys.Fs } fails { JournalError, StoreError, VectorError, IndexError, std.sys.IoError }
+{
+    let r = std.bytes.Reader.new(request)
+    let .Some(op) = r.u8() else { fail .Corrupt }
+    let out = Vec.new<u8>()
+    out.push(0)
+    if op == 12 {
+        finish(r)?
+        db.checkpoint()?
+        return out
+    }
+    if op == 13 {
+        finish(r)?
+        ready(db)?
+        out.push_u64_le(db.memory.collection_count())
+        return out
+    }
+    if op == 14 || op == 15 {
+        let left_count = number(mut r)?
+        let pair = floats(mut r)?
+        if left_count > pair.len() { fail .Corrupt }
+        let a = pair[..left_count]
+        let b = pair[left_count..]
+        let score = if op == 14 { dot_product(a, b)? } else { euclidean_distance(a, b)? }
+        out.push_u64_le(score.to_bits())
+        return out
+    }
+    let name = read_text(mut r)?
+    if op == 1 {
+        let .Some(dim) = r.u32_le() else { fail .Corrupt }
+        finish(r)?
+        db.create_collection(name, dim)?
+    } else if op == 2 {
+        finish(r)?
+        db.drop_collection(name)?
+    } else if op == 3 || op == 4 {
+        let id = read_text(mut r)?
+        let values = floats(mut r)?
+        if op == 3 { db.insert(name, id, values)? }
+        else { db.update(name, id, values)? }
+    } else if op == 5 || op == 6 {
+        let id = read_text(mut r)?
+        finish(r)?
+        if op == 5 { db.delete(name, id)? }
+        else {
+            let row = db.get(name, id)?
+            for x in row { out.push_u32_le(x.to_bits()) }
+        }
+    } else if op == 7 {
+        finish(r)?
+        out.push_u64_le(db.count(name)?)
+    } else if op == 8 || op == 9 {
+        let k = number(mut r)?
+        let ef = if op == 9 { number(mut r)? } else { 0u64 }
+        let query = floats(mut r)?
+        let hits = if op == 9 { db.search_hnsw(name, query, k, ef)? }
+                   else { db.search(name, query, k)? }
+        for hit in hits {
+            if out.len() + 16 + hit.record_id.len() > MAX_FRAME { return problem("ResponseTooLarge") }
+            put_text(mut out, hit.record_id)
+            out.push_u64_le(hit.distance.to_bits())
+        }
+    } else if op == 10 {
+        let m = number(mut r)?
+        let ef = number(mut r)?
+        let seed = number(mut r)?
+        finish(r)?
+        db.build_hnsw(name, HnswConfig { m, ef_construction: ef, seed })?
+    } else if op == 11 {
+        finish(r)?
+        out.push(if db.has_hnsw(name)? { 1u8 } else { 0u8 })
+    } else { fail .Corrupt }
+    out
+}
+
+priv fn problem(code: str) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    out.push(1)
+    out.push_bytes(code)
+    out
+}
+
+priv fn respond(data: [u8]) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let prefix = Vec.new<u8>()
+    prefix.push_u64_le(data.len())
+    std.sys.Stdio.write_out(prefix)?
+    std.sys.Stdio.write_out(data)?
+}
+
+priv fn execute(mut db: DiskStore, request: [u8]) -> Vec<u8> needs { std.sys.Fs } {
+    dispatch(mut db, request) catch {
+        StoreError.EmptyName => problem("EmptyName"),
+        StoreError.EmptyId => problem("EmptyId"),
+        StoreError.InvalidDimension => problem("InvalidDimension"),
+        StoreError.CollectionExists => problem("CollectionExists"),
+        StoreError.MissingCollection => problem("MissingCollection"),
+        StoreError.RecordExists => problem("RecordExists"),
+        StoreError.MissingRecord => problem("MissingRecord"),
+        StoreError.DimensionMismatch | VectorError.DimensionMismatch | VectorError.Empty => problem("DimensionMismatch"),
+        StoreError.NonFinite | VectorError.NonFinite => problem("NonFinite"),
+        StoreError.ZeroNorm | VectorError.ZeroNorm => problem("ZeroNorm"),
+        IndexError.InvalidConfig => problem("InvalidConfig"),
+        IndexError.InvalidBreadth => problem("InvalidBreadth"),
+        JournalError.ReopenRequired => problem("ReopenRequired"),
+        JournalError.Corrupt => problem("InvalidFrame"),
+        std.sys.IoError { .. } => problem("StorageIO"),
+    }
+}
+
+priv fn serve() needs { std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, JournalError, StoreError }
+{
+    let db = DiskStore.open(".")?
+    defer DiskStore.close(move db)
+    respond(b"\x00BV01")?
+    let buffer = std.bytes.Bytes.new()
+    loop {
+        buffer.clear()
+        loop {
+            if buffer.len() >= 8 { break }
+            if std.sys.Stdio.read_in(mut buffer)? == 0 { return }
+        }
+        let r = std.bytes.Reader.new(buffer.view_range(0, 8))
+        let length = number(mut r)?
+        if length == 0 || length > MAX_FRAME { fail .Corrupt }
+        loop {
+            if buffer.len() >= length + 8 { break }
+            if std.sys.Stdio.read_in(mut buffer)? == 0 { return }
+        }
+        if buffer.len() != length + 8 { fail .Corrupt }
+        let result = execute(mut db, buffer.view_range(8, buffer.len()))
+        respond(result)?
+    }
+}
+
+pub fn run_worker() -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let error = try {
+        serve()?
+        return 0
+    } catch {
+        std.sys.IoError { kind, .. } => if kind == std.sys.IoKind.WouldBlock { "Locked" } else { "StorageIO" },
+        JournalError.Corrupt | JournalError.ReopenRequired |
+        StoreError.EmptyName | StoreError.InvalidDimension | StoreError.CollectionExists |
+        StoreError.MissingCollection | StoreError.EmptyId | StoreError.RecordExists |
+        StoreError.MissingRecord | StoreError.DimensionMismatch | StoreError.NonFinite |
+        StoreError.ZeroNorm => "CorruptJournal",
+    }
+    try { respond(problem(error))? } catch { std.sys.IoError { .. } => return 2 }
+    1
+}
+
+namespace worker
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    bloodvector.run_worker()
+}

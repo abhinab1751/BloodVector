@@ -9,4 +9,4 @@ class SearchHit:
 
     record_id: str
     distance: float
-    version: int
+    version: int | None = None

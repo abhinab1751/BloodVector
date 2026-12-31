@@ -51,7 +51,9 @@ pub fn Store.get(db: Store, name: str, id: str) -> Vec<f32> fails { StoreError }
 }
 
 priv fn validate_values(values: [f32], dimension: u32) fails { StoreError } {
-    if values.len() != dimension.to_u64() { fail .DimensionMismatch }
+    if values.len() > 4294967295u64 || !accepts_dimension(dimension, values.len().to_u32()) {
+        fail .DimensionMismatch
+    }
     let nonzero = false
     for x in values {
         if !std.f32.is_finite(x) { fail .NonFinite }

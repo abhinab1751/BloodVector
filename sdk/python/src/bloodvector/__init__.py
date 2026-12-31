@@ -1,5 +1,6 @@
-"""Public types for the experimental BloodVector client."""
+"""Python client for the local BloodVector engine."""
 
+from .client import BloodVector, BloodVectorError, WorkerError
 from .models import SearchHit
 
-__all__ = ["SearchHit"]
+__all__ = ["BloodVector", "BloodVectorError", "WorkerError", "SearchHit"]

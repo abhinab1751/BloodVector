@@ -15,7 +15,7 @@ Pass two nonempty, equal-length slices of finite f32 values. The engine widens c
 
 The functions report `VectorError` for mismatched dimensions, empty inputs or nonfinite values. Only cosine rejects zero-length magnitudes (`ZeroNorm`). An all-zero vector is valid for Euclidean distance and dot product.
 
-The [Python fixture](../tests/fixtures/cosine.json) gives expected distances for three orientations. Blood tests mirror those cases. Python does not call the engine yet.
+The [Python fixture](../tests/fixtures/cosine.json) gives expected distances for three orientations. Blood tests mirror those cases. The [Python SDK](../sdk/python/README.md) sends vectors to the native worker for scoring and storage.
 
 ## In-memory collections
 
