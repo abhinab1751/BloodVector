@@ -4,14 +4,19 @@ namespace bloodvector
 @derive(Copy)
 pub struct HnswConfig {
     pub m: u64 = 12,
-    pub ef_construction: u64 = 80,
+    pub ef_construction: u64 = 200,
     pub seed: u64 = 42,
 }
 
 @derive(Copy, Eq, Show)
 pub enum IndexError { InvalidConfig, InvalidBreadth }
 
-priv struct Node { links: Vec<Vec<Candidate>> }
+// Lists are sorted by rank. A link is diverse when no closer diverse link in
+// the same list is nearer to its target than the owning node is.
+@derive(Copy)
+priv struct Link { index: u64, distance: f64, diverse: bool }
+
+priv struct Node { links: Vec<Vec<Link>> }
 priv struct Graph {
     nodes: Vec<Node>,
     entry: u64,
@@ -97,30 +102,79 @@ priv fn expand_layer(g: Graph, ids: [str], rows: [Vec<f32>], query: [f32],
     best
 }
 
+priv fn farther(a: Link, b: Link, ids: [str]) -> bool {
+    a.distance > b.distance || (a.distance == b.distance && ids[a.index] > ids[b.index])
+}
+
+// Compare against the closer diverse links before position i.
+priv fn is_diverse(links: [Link], i: u64, rows: [Vec<f32>]) -> bool fails { VectorError } {
+    let c = links[i]
+    for j in 0..i {
+        let p = links[j]
+        if p.diverse && cosine_distance(rows[p.index], rows[c.index])? < c.distance { return false }
+    }
+    true
+}
+
+// Add one link and drop at most one, redundant links first. Dropping the farthest
+// link instead would cut the long edges between dense regions and lower recall as
+// collections grow. Closer links keep their flags, so only later ones need checks.
+priv fn add_link(mut links: Vec<Link>, cap: u64, index: u64, distance: f64, ids: [str], rows: [Vec<f32>])
+    fails { VectorError }
+{
+    links.push(Link { index, distance, diverse: false })
+    let at = links.len() - 1
+    loop {
+        if at == 0 || !farther(links[at - 1], links[at], ids) { break }
+        links.swap(at - 1, at)
+        at = at - 1
+    }
+    if is_diverse(links, at, rows)? {
+        links[at] = Link { index, distance, diverse: true }
+        let demoted = false
+        for i in at + 1..links.len() {
+            let c = links[i]
+            // A demotion can release links behind it, so check those in full.
+            let diverse = if demoted { is_diverse(links, i, rows)? }
+                else { c.diverse && cosine_distance(rows[index], rows[c.index])? >= c.distance }
+            if c.diverse && !diverse { demoted = true }
+            links[i] = Link { index: c.index, distance: c.distance, diverse }
+        }
+    }
+    if links.len() <= cap { return }
+    let victim = links.len() - 1
+    for i in 0..links.len() { if !links[i].diverse { victim = i } }
+    for i in victim + 1..links.len() { links.swap(i - 1, i) }
+    links.truncate(cap)
+}
+
 // Prefer neighbors that add a new direction. Fill any remaining slots by rank.
 priv fn select_links(mut choices: Vec<Candidate>, ids: [str], rows: [Vec<f32>], m: u64)
-    -> Vec<Candidate> fails { VectorError }
+    -> Vec<Link> fails { VectorError }
 {
     choices.sort_by { a, b =>
         if worse(a, b, ids) { .Greater }
         else if worse(b, a, ids) { .Less }
         else { .Equal }
     }
-    let picked = Vec.new<Candidate>()
-    let skipped = Vec.new<Candidate>()
+    let picked = Vec.new<Link>()
+    let skipped = Vec.new<Link>()
     for c in choices {
         if picked.len() == m { break }
-        let diverse = for p in picked {
-            if cosine_distance(rows[p.index], rows[c.index])? < c.distance {
-                break false
-            }
-        } else { true }
-        if diverse { picked.push(c) }
-        else { skipped.push(c) }
+        picked.push(Link { index: c.index, distance: c.distance, diverse: true })
+        if !is_diverse(picked, picked.len() - 1, rows)? {
+            picked.truncate(picked.len() - 1)
+            skipped.push(Link { index: c.index, distance: c.distance, diverse: false })
+        }
     }
     for c in skipped {
         if picked.len() == m { break }
         picked.push(c)
+    }
+    picked.sort_by { a, b =>
+        if farther(a, b, ids) { .Greater }
+        else if farther(b, a, ids) { .Less }
+        else { .Equal }
     }
     picked
 }
@@ -130,8 +184,8 @@ priv fn build_graph(ids: [str], rows: [Vec<f32>], config: HnswConfig) -> Graph f
     let seed = config.seed % 2147483646 + 1
     for i in 0..ids.len() {
         let height = random_level(mut seed, config.m)
-        let links = Vec.new<Vec<Candidate>>()
-        for _ in 0..=height { links.push(Vec.new<Candidate>()) }
+        let links = Vec.new<Vec<Link>>()
+        for _ in 0..=height { links.push(Vec.new<Link>()) }
         g.nodes.push(Node { links })
         if i == 0 {
             g.top = height
@@ -143,13 +197,12 @@ priv fn build_graph(ids: [str], rows: [Vec<f32>], config: HnswConfig) -> Graph f
             let level = highest - offset
             let ef = if config.ef_construction < i { config.ef_construction } else { i }
             let choices = expand_layer(g, ids, rows, rows[i], level, start, ef)?
-            let picked = select_links(mut choices, ids, rows, config.m)?
-            start = picked[0]
             let cap = if level == 0 { config.m * 2 } else { config.m }
+            let picked = select_links(mut choices, ids, rows, cap)?
+            start = Candidate { index: picked[0].index, distance: picked[0].distance }
             for c in picked {
-                offer(mut g.nodes[i].links[level], cap, c, ids)
-                let reverse = Candidate { index: i, distance: c.distance }
-                offer(mut g.nodes[c.index].links[level], cap, reverse, ids)
+                g.nodes[i].links[level].push(c)
+                add_link(mut g.nodes[c.index].links[level], cap, i, c.distance, ids, rows)?
             }
         }
         if height > g.top {

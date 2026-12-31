@@ -220,8 +220,8 @@ def benchmark(a, root):
             record("exact", lambda q: search(q, None))
             if not a.exact_only:
                 t = clock()
-                db.build_hnsw("bench", m=12, ef_construction=80, seed=42)
-                output.update(build_s=round(clock() - t, 4), m=12, ef_construction=80, graph_seed=42)
+                db.build_hnsw("bench", m=12, ef_construction=200, seed=42)
+                output.update(build_s=round(clock() - t, 4), m=12, ef_construction=200, graph_seed=42)
                 if not db.has_hnsw("bench"):
                     raise ValueError("index missing")
                 for ef in a.ef:
@@ -242,7 +242,7 @@ def main():
     parser.add_argument("--clients", type=int, nargs="+", default=[1])
     parser.add_argument("--seed", type=int, default=7919)
     parser.add_argument("--mode", choices=["uniform", "clustered"], default="clustered")
-    parser.add_argument("--ef", type=int, nargs="+", default=[16, 48, 96])
+    parser.add_argument("--ef", type=int, nargs="+", default=[16, 48, 96, 128])
     parser.add_argument("--exact-only", action="store_true")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--corpus", type=Path, help="local float .npy corpus")

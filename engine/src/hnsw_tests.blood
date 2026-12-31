@@ -162,3 +162,50 @@ test "appended rows compete with HNSW hits until the suffix exceeds its budget" 
     db.update("docs", "new-1", [1.0, 0.0, 0.0])?
     assert !db.has_hnsw("docs")
 }
+
+test "a full link list keeps its only edge toward another region" {
+    let ids: [str; 5] = ["node", "far", "near-1", "near-2", "near-3"]
+    let rows = Vec.new<Vec<f32>>()
+    for y in [0.0f32, -1.0, 0.01, 0.02, 0.03] {
+        let row = Vec.new<f32>()
+        row.push(1.0)
+        row.push(y)
+        rows.push(move row)
+    }
+    let links = Vec.new<Link>()
+    for i in 1..5 {
+        let distance = cosine_distance(rows[0], rows[i])?
+        add_link(mut links, 3, i, distance, ids, rows)?
+    }
+    assert links.len() == 3
+    let kept = for c in links { if c.index == 1 { break true } } else { false }
+    assert kept
+}
+
+test "adding links one at a time matches a full selection" {
+    let ids = Vec.new<str>()
+    let rows = Vec.new<Vec<f32>>()
+    let state: u64 = 7919
+    for i in 0..400 {
+        let row = Vec.with_capacity<f32>(4)
+        for _ in 0..4 {
+            state = (state * 48271) % 2147483647
+            row.push(state.to_f32() / 1073741824.0 - 1.0)
+        }
+        ids.push("id-$i")
+        rows.push(move row)
+    }
+    let kept = Vec.new<Link>()
+    for i in 1..400 {
+        let distance = cosine_distance(rows[0], rows[i])?
+        let choices = Vec.new<Candidate>()
+        for c in kept { choices.push(Candidate { index: c.index, distance: c.distance }) }
+        choices.push(Candidate { index: i, distance })
+        let full = select_links(mut choices, ids, rows, 12)?
+        add_link(mut kept, 12, i, distance, ids, rows)?
+        assert kept.len() == full.len()
+        for j in 0..kept.len() {
+            assert kept[j].index == full[j].index && kept[j].diverse == full[j].diverse
+        }
+    }
+}

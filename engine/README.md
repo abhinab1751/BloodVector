@@ -86,11 +86,11 @@ From the repository root run `python3 tests/crash_recovery.py` on Linux or macOS
 Build an index after loading a collection. Both Store and DiskStore expose the same build and search calls. Inside a Blood test with a populated `docs` collection of three-dimensional vectors, use
 
 ```blood
-db.build_hnsw("docs", HnswConfig { m: 12, ef_construction: 80, seed: 42 })?
+db.build_hnsw("docs", HnswConfig { m: 12, ef_construction: 200, seed: 42 })?
 let hits = db.search_hnsw("docs", [1.0, 0.0, 0.0], 10, 48)?
 ```
 
-- **Construction** runs synchronously. Seeded levels, greedy descent, best-first layer search and neighbor selection build a graph over existing row positions. Each upper layer has at most M outgoing links per node and the base has at most 2M. M ranges from 2 to 128 and ef_construction from M to 4096. Larger settings generally cost more build time and memory.
+- **Construction** runs synchronously. Seeded levels, greedy descent, best-first layer search and neighbor selection build a graph over existing row positions. Each upper layer has at most M outgoing links per node and the base has at most 2M. M ranges from 2 to 128 and ef_construction from M to 4096. When a list is full, links that duplicate the direction of a closer neighbor are dropped first, which keeps dense regions connected. Larger settings generally cost more build time and memory.
 - **Search** ranks visited candidates using their original cosine distances, breaking ties by ID. The last argument, ef_search, must be positive and is raised to at least K. Increase it to explore more candidates. Approximation can miss true neighbors. Use `search` for guaranteed exact ranking.
 - **Fallback** uses exact search if there is no index, breadth reaches collection size or traversal finds fewer than K candidates. Check `db.has_hnsw("docs")` (add `?` for DiskStore) to inspect index presence.
 - **Lifetime** — For a nonempty indexed collection, inserts preserve existing graph positions. Search also scans the appended rows exactly and merges them into the candidate heap. This suffix can grow to max(1, min(1024, floor(indexed rows / 10))) records. The next insert drops the graph and triggers exact fallback. Updates and deletes invalidate it immediately. Failed validation leaves it intact. Checkpoints retain the in-memory graph. Rebuild after reopening.

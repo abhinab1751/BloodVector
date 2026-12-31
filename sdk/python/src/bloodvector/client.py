@@ -187,7 +187,7 @@ class BloodVector:
             hits.append(SearchHit(record_id, distance))
         return hits
 
-    def build_hnsw(self, name: str, *, m: int = 12, ef_construction: int = 80,
+    def build_hnsw(self, name: str, *, m: int = 12, ef_construction: int = 200,
                    seed: int = 42) -> None:
         self._request(10, _text(name), _uint(m), _uint(ef_construction), _uint(seed))
 
