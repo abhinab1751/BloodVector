@@ -80,3 +80,19 @@ test "save a vector" {
 - **Checkpoint** — Call `checkpoint()` explicitly to rewrite only live data and restart numbering. The default filesystem layer writes a sibling file and atomically replaces the journal. Recovery reads the entire journal into memory. Checkpointing also builds a complete buffer and needs spare disk space. No automated compaction, multi-operation transactions or encryption.
 
 From the repository root run `python3 tests/crash_recovery.py` on Linux or macOS. It builds a temporary Blood program, kills the writer after acknowledged writes, then checks recovery in a new process. This tests process failure, not physical power loss.
+
+## HNSW search
+
+Build an index after loading a collection. Both Store and DiskStore expose the same build and search calls. Inside a Blood test with a populated `docs` collection of three-dimensional vectors, use
+
+```blood
+db.build_hnsw("docs", HnswConfig { m: 12, ef_construction: 80, seed: 42 })?
+let hits = db.search_hnsw("docs", [1.0, 0.0, 0.0], 10, 48)?
+```
+
+- **Construction** runs synchronously. Seeded levels, greedy descent, best-first layer search and neighbor selection build a graph over existing row positions. Each upper layer has at most M outgoing links per node and the base has at most 2M. M ranges from 2 to 128 and ef_construction from M to 4096. Larger settings generally cost more build time and memory.
+- **Search** ranks visited candidates using their original cosine distances, breaking ties by ID. The last argument, ef_search, must be positive and is raised to at least K. Increase it to explore more candidates. Approximation can miss true neighbors. Use `search` for guaranteed exact ranking.
+- **Fallback** uses exact search if there is no index, breadth reaches collection size or traversal finds fewer than K candidates. Check `db.has_hnsw("docs")` (add `?` for DiskStore) to inspect index presence.
+- **Lifetime** ends on successful insertion, update, deletion or drop in that collection. Failed validation preserves the graph. Checkpoints leave it usable, but reopening a database requires an explicit rebuild. No incremental maintenance or graph serialization yet.
+
+Run the [comparison benchmark](../benchmarks/README.md) before selecting a breadth for your data.

@@ -140,3 +140,23 @@ pub fn DiskStore.checkpoint(mut db: DiskStore) needs { std.sys.Fs } fails { Jour
     db.next = seq
     db.uncertain = false
 }
+
+/// Graphs are transient. Only the underlying records belong in the journal.
+pub fn DiskStore.build_hnsw(mut db: DiskStore, name: str, config: HnswConfig)
+    fails { JournalError, StoreError, IndexError, VectorError }
+{
+    ready(db)?
+    db.memory.build_hnsw(name, config)?
+}
+
+pub fn DiskStore.has_hnsw(db: DiskStore, name: str) -> bool fails { JournalError } {
+    ready(db)?
+    db.memory.has_hnsw(name)
+}
+
+pub fn DiskStore.search_hnsw(db: DiskStore, name: str, query: [f32], k: u64, ef_search: u64)
+    -> Vec<SearchHit> fails { JournalError, StoreError, IndexError, VectorError }
+{
+    ready(db)?
+    db.memory.search_hnsw(name, query, k, ef_search)?
+}

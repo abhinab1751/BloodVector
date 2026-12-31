@@ -1,0 +1,146 @@
+namespace bloodvector
+
+priv fn sample_store() -> Store fails { StoreError } {
+    let db = Store.new()
+    db.create_collection("docs", 3u32)?
+    for i in 0..96 {
+        let x = ((i * 13) % 17).to_f32() - 8.0
+        let y = ((i * 7) % 11).to_f32() - 5.0
+        db.insert("docs", "id-$i", [x, y, 1.0])?
+    }
+    db
+}
+
+test "HNSW has bounded layers and no duplicate or self links" {
+    let db = sample_store()?
+    db.build_hnsw("docs", HnswConfig { m: 4, ef_construction: 24 })?
+    let g = db.indexes.values_view()
+    assert g[0].top > 0
+    assert g[0].nodes.len() == 96
+    assert g[0].nodes[g[0].entry].links.len() == g[0].top + 1
+    for i in 0..96 {
+        for level in 0..g[0].nodes[i].links.len() {
+            let cap: u64 = if level == 0 { 8 } else { 4 }
+            let seen = Set.new<u64>()
+            for edge in g[0].nodes[i].links[level] {
+                assert edge.index != i
+                assert seen.insert(edge.index)
+                assert g[0].nodes[edge.index].links.len() > level
+            }
+            assert seen.len() <= cap
+        }
+    }
+}
+
+test "HNSW compares against exact neighbors on held-out queries" {
+    let db = sample_store()?
+    db.build_hnsw("docs", HnswConfig { m: 6, ef_construction: 32 })?
+    let correct: u64 = 0
+    for i in 0..10 {
+        let q: [f32; 3] = [i.to_f32() - 4.5, 1.25, 0.75]
+        let exact = db.search("docs", q, 5)?
+        let hits = db.search_hnsw("docs", q, 5, 20)?
+        assert hits.len() == 5
+        let seen = Set.new<str>()
+        for j in 0..hits.len() {
+            assert seen.insert(hits[j].record_id.clone())
+            assert hits[j].distance == cosine_distance(q, db.get("docs", hits[j].record_id)?)?
+            if j > 0 { assert hits[j - 1].distance <= hits[j].distance }
+            for item in exact {
+                if item.record_id == hits[j].record_id { correct = correct + 1 }
+            }
+        }
+    }
+    assert correct >= 48
+}
+
+test "successful writes invalidate only their own graph" {
+    let db = Store.new()
+    db.create_collection("x", 1u32)?
+    db.create_collection("y", 1u32)?
+    let cfg = HnswConfig {}
+    db.build_hnsw("x", cfg)?
+    db.build_hnsw("y", cfg)?
+    assert db.search_hnsw("x", [1.0], 3, 4)?.len() == 0
+    db.insert("x", "a", [1.0])?
+    assert !db.has_hnsw("x") && db.has_hnsw("y")
+    db.build_hnsw("x", cfg)?
+    let rejected = false
+    db.update("x", "a", [0.0]) catch { StoreError.ZeroNorm => { rejected = true }, _ => ? }
+    assert rejected && db.has_hnsw("x")
+    db.update("x", "a", [-1.0])?
+    assert !db.has_hnsw("x")
+    assert db.search_hnsw("x", [1.0], 1, 1)?[0].distance == 2.0
+    db.build_hnsw("x", cfg)?
+    db.delete("x", "a")?
+    assert !db.has_hnsw("x")
+    assert db.search_hnsw("x", [1.0], 1, 1)?.len() == 0
+    db.drop_collection("y")?
+    assert !db.has_hnsw("y")
+}
+
+test "HNSW validates configuration and queries without losing a good index" {
+    let db = sample_store()?
+    db.build_hnsw("docs", HnswConfig {})?
+    let errors: u64 = 0
+    db.build_hnsw("docs", HnswConfig { m: 1 }) catch {
+        IndexError.InvalidConfig => { errors = errors + 1 }, _ => ?
+    }
+    db.build_hnsw("docs", HnswConfig { ef_construction: 3 }) catch {
+        IndexError.InvalidConfig => { errors = errors + 1 }, _ => ?
+    }
+    let _ = db.search_hnsw("docs", [1.0, 0.0, 0.0], 3, 0) catch {
+        IndexError.InvalidBreadth => {
+            errors = errors + 1
+            Vec.new<SearchHit>()
+        }, _ => ?
+    }
+    let _ = db.search_hnsw("docs", [1.0], 0, 1) catch {
+        StoreError.DimensionMismatch => {
+            errors = errors + 1
+            Vec.new<SearchHit>()
+        }, _ => ?
+    }
+    assert errors == 4 && db.has_hnsw("docs")
+}
+
+test "HNSW handles ties, k bounds and deterministic rebuilds" {
+    let db = Store.new()
+    db.create_collection("x", 1u32)?
+    for key in ["f", "c", "b", "a", "d", "e"] { db.insert("x", key, [1.0])? }
+    for _ in 0..2 {
+        db.build_hnsw("x", HnswConfig {})?
+        let hits = db.search_hnsw("x", [1.0], 2, 1)?
+        assert hits[0].record_id == "a" && hits[1].record_id == "b"
+        assert db.search_hnsw("x", [1.0], 0, 3)?.len() == 0
+        assert db.search_hnsw("x", [1.0], 99, 1)?.len() == 6
+    }
+}
+
+@tag("disk")
+test "disk HNSW survives checkpoint in memory and rebuilds after reopening" {
+    provide { std.sys.SystemFs } {
+        let dir = scratch("graph")?
+        defer std.sys.Fs.remove_tree(dir)?
+        {
+            let db = DiskStore.open(dir)?
+            defer DiskStore.close(move db)
+            db.create_collection("docs", 2u32)?
+            db.insert("docs", "a", [1.0, 0.0])?
+            db.insert("docs", "b", [0.0, 1.0])?
+            db.insert("docs", "c", [-1.0, 0.0])?
+            db.build_hnsw("docs", HnswConfig {})?
+            db.checkpoint()?
+            assert db.has_hnsw("docs")?
+            assert db.search_hnsw("docs", [1.0, 0.0], 1, 2)?[0].record_id == "a"
+        }
+        let db = DiskStore.open(dir)?
+        defer DiskStore.close(move db)
+        assert !db.has_hnsw("docs")?
+        assert db.search_hnsw("docs", [1.0, 0.0], 1, 2)?[0].record_id == "a"
+        db.build_hnsw("docs", HnswConfig {})?
+        db.delete("docs", "a")?
+        assert !db.has_hnsw("docs")?
+        assert db.search_hnsw("docs", [1.0, 0.0], 1, 2)?[0].record_id == "b"
+    }
+}

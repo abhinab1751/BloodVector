@@ -1,0 +1,58 @@
+namespace bloodvector
+
+priv fn sample(mut state: u64) -> Vec<f32> {
+    let row = Vec.with_capacity<f32>(32)
+    for _ in 0..32 {
+        state = (state * 48271) % 2147483647
+        row.push(state.to_f32() / 1073741824.0 - 1.0)
+    }
+    row
+}
+
+priv fn measure() needs { std.sys.Clock, std.sys.Stdio } fails { StoreError, VectorError, IndexError } {
+    let db = Store.new()
+    db.create_collection("bench", 32u32)?
+    let seed: u64 = 7919
+    for i in 0..2000 {
+        let row = sample(mut seed)
+        db.insert("bench", "id-$i", row)?
+    }
+    let started = std.sys.Clock.now()
+    db.build_hnsw("bench", HnswConfig {})?
+    let elapsed = std.sys.Clock.now() - started
+    std.sys.Stdio.eprintln("2000 x 32, 100 queries, k=10, M=12, efConstruction=80, build_ns=$elapsed")
+    let query_seed = seed
+    let widths: [u64; 3] = [16, 48, 96]
+    for ef in widths {
+        let state = query_seed
+        let correct: u64 = 0
+        let exact_ns: u64 = 0
+        let graph_ns: u64 = 0
+        for _ in 0..100 {
+            let q = sample(mut state)
+            let begin = std.sys.Clock.now()
+            let exact = db.search("bench", q, 10)?
+            let midpoint = std.sys.Clock.now()
+            let hits = db.search_hnsw("bench", q, 10, ef)?
+            let end = std.sys.Clock.now()
+            exact_ns = exact_ns + (midpoint - begin)
+            graph_ns = graph_ns + (end - midpoint)
+            for hit in hits {
+                for ref_hit in exact {
+                    if hit.record_id == ref_hit.record_id { correct = correct + 1 }
+                }
+            }
+        }
+        std.sys.Stdio.eprintln("ef=$ef matches=$correct/1000 mean_exact_ns=${exact_ns / 100} mean_hnsw_ns=${graph_ns / 100}")
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Stdio } {
+    try {
+        measure()?
+        0
+    } catch { _ => {
+        std.sys.Stdio.eprintln("benchmark failed")
+        1
+    } }
+}

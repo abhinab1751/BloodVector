@@ -2,7 +2,7 @@
 
 A local vector database project for AI agents, with a Blood engine and a Python SDK.
 
-**Status** — The Blood engine supports named in-memory collections, vector insertion, retrieval, updates, deletion and [exact top-K cosine search](engine/README.md#exact-search). Use [DiskStore](engine/README.md#disk-storage) for experimental local persistence and Store for temporary data. The Python transport is still planned.
+**Status** — The Blood engine supports named in-memory collections, vector insertion, retrieval, updates, deletion, [exact top-K cosine search](engine/README.md#exact-search) and [optional HNSW indexing](engine/README.md#hnsw-search). Use [DiskStore](engine/README.md#disk-storage) for experimental local persistence and Store for temporary data. The Python transport is still planned.
 
 ## Run the starter checks
 

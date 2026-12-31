@@ -24,7 +24,7 @@ The current [DiskStore](../engine/README.md#disk-storage) locks one directory, s
 
 ## Scaling decisions
 
-- Profile exact scans before introducing HNSW. Compare approximate recall against exact results.
+- Compare opt-in HNSW recall and latency with exact scans. Build after bulk writes. Graphs are per collection and invalidated on mutation.
 - Add a gateway when applications need shared state. Authenticate requests and enforce namespace access at the gateway and worker.
 - Add replication for availability. Partition by tenant and namespace when a single node cannot handle the workload. Merge ranked shard results at the coordinator.
 

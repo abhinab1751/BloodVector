@@ -13,11 +13,12 @@ priv struct Collection {
 
 /// Single-owner in-memory store for trusted local callers.
 pub struct Store {
+    priv indexes: Map<str, Graph>,
     priv collections: Map<str, Collection>,
 }
 
 pub fn Store.new() -> Store {
-    Store { collections: Map.new<str, Collection>() }
+    Store { indexes: Map.new<str, Graph>(), collections: Map.new<str, Collection>() }
 }
 
 pub fn Store.create_collection(mut db: Store, name: str, dimension: u32) fails { StoreError } {
@@ -29,6 +30,7 @@ pub fn Store.create_collection(mut db: Store, name: str, dimension: u32) fails {
 
 pub fn Store.drop_collection(mut db: Store, name: str) fails { StoreError } {
     if db.collections.remove(name) is .None { fail .MissingCollection }
+    let _ = db.indexes.remove(name)
 }
 
 pub fn Store.collection_count(db: Store) -> u64 { db.collections.len() }
@@ -65,6 +67,7 @@ priv fn Store.write(mut db: Store, name: str, id: str, values: [f32], replace: b
     if exists && !replace { fail .RecordExists }
     if !exists && replace { fail .MissingRecord }
     validate_values(values, db.collections.values_view()[i].dimension)?
+    let _ = db.indexes.remove(name)
     db.collections.with_value_mut(i) { collection =>
         let copy = Vec.with_capacity<f32>(values.len())
         for x in values { copy.push(x) }
@@ -84,6 +87,7 @@ pub fn Store.delete(mut db: Store, name: str, id: str) fails { StoreError } {
     if id.len() == 0 { fail .EmptyId }
     let i = db.slot(name)?
     if !db.collections.values_view()[i].rows.contains(id) { fail .MissingRecord }
+    let _ = db.indexes.remove(name)
     db.collections.with_value_mut(i) { collection =>
         let _ = collection.rows.remove(id)
     }

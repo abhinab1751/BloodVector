@@ -1,0 +1,194 @@
+namespace bloodvector
+
+/// m bounds outgoing links per upper layer. The base layer allows twice m.
+@derive(Copy)
+pub struct HnswConfig {
+    pub m: u64 = 12,
+    pub ef_construction: u64 = 80,
+    pub seed: u64 = 42,
+}
+
+@derive(Copy, Eq, Show)
+pub enum IndexError { InvalidConfig, InvalidBreadth }
+
+priv struct Node { links: Vec<Vec<Candidate>> }
+priv struct Graph {
+    nodes: Vec<Node>,
+    entry: u64,
+    top: u64,
+}
+
+// A reproducible Park-Miller sequence. Each promotion has probability ~1/m.
+priv fn random_level(mut seed: u64, m: u64) -> u64 {
+    loop (level: u64 = 0) {
+        seed = (seed * 48271) % 2147483647
+        if seed % m != 0 || level == 32 { break level }
+        continue(level + 1)
+    }
+}
+
+priv fn distance_at(rows: [Vec<f32>], query: [f32], i: u64) -> Candidate fails { VectorError } {
+    Candidate { index: i, distance: cosine_distance(query, rows[i])? }
+}
+
+// Greedy navigation skips broad exploration above the target layer.
+priv fn descend(g: Graph, ids: [str], rows: [Vec<f32>], query: [f32], floor: u64)
+    -> Candidate fails { VectorError }
+{
+    let best = distance_at(rows, query, g.entry)?
+    loop (level: u64 = g.top) {
+        if level <= floor { break }
+        let start = best.index
+        for edge in g.nodes[start].links[level] {
+            let item = distance_at(rows, query, edge.index)?
+            if worse(best, item, ids) { best = item }
+        }
+        if best.index == start { continue(level - 1) }
+        continue(level)
+    }
+    best
+}
+
+// Min-heap of unexplored candidates. The result heap uses the opposite order.
+priv fn enqueue(mut queue: Vec<Candidate>, c: Candidate, ids: [str]) {
+    queue.push(c)
+    loop (i: u64 = queue.len() - 1) {
+        if i == 0 { break }
+        let parent = (i - 1) / 2
+        if !worse(queue[parent], queue[i], ids) { break }
+        queue.swap(parent, i)
+        continue(parent)
+    }
+}
+
+priv fn expand_layer(g: Graph, ids: [str], rows: [Vec<f32>], query: [f32],
+    level: u64, start: Candidate, ef: u64) -> Vec<Candidate> fails { VectorError }
+{
+    let seen = Set.new<u64>()
+    let queue = Vec.new<Candidate>()
+    let best = Vec.new<Candidate>()
+    let _ = seen.insert(start.index)
+    queue.push(start)
+    best.push(start)
+    loop {
+        if queue.len() == 0 { break }
+        let next = queue[0]
+        if best.len() == ef && worse(next, best[0], ids) { break }
+        let _ = queue.swap_remove(0) ?? next
+        loop (i: u64 = 0) {
+            let child = 2 * i + 1
+            if child >= queue.len() { break }
+            if child + 1 < queue.len() && worse(queue[child], queue[child + 1], ids) {
+                child = child + 1
+            }
+            if !worse(queue[i], queue[child], ids) { break }
+            queue.swap(i, child)
+            continue(child)
+        }
+        for edge in g.nodes[next.index].links[level] {
+            if !seen.insert(edge.index) { continue }
+            let c = distance_at(rows, query, edge.index)?
+            if best.len() < ef || worse(best[0], c, ids) {
+                enqueue(mut queue, c, ids)
+                offer(mut best, ef, c, ids)
+            }
+        }
+    }
+    best
+}
+
+// Prefer neighbors that add a new direction. Fill any remaining slots by rank.
+priv fn select_links(mut choices: Vec<Candidate>, ids: [str], rows: [Vec<f32>], m: u64)
+    -> Vec<Candidate> fails { VectorError }
+{
+    choices.sort_by { a, b =>
+        if worse(a, b, ids) { .Greater }
+        else if worse(b, a, ids) { .Less }
+        else { .Equal }
+    }
+    let picked = Vec.new<Candidate>()
+    let skipped = Vec.new<Candidate>()
+    for c in choices {
+        if picked.len() == m { break }
+        let diverse = for p in picked {
+            if cosine_distance(rows[p.index], rows[c.index])? < c.distance {
+                break false
+            }
+        } else { true }
+        if diverse { picked.push(c) }
+        else { skipped.push(c) }
+    }
+    for c in skipped {
+        if picked.len() == m { break }
+        picked.push(c)
+    }
+    picked
+}
+
+priv fn build_graph(ids: [str], rows: [Vec<f32>], config: HnswConfig) -> Graph fails { VectorError } {
+    let g = Graph { nodes: Vec.with_capacity<Node>(ids.len()), entry: 0, top: 0 }
+    let seed = config.seed % 2147483646 + 1
+    for i in 0..ids.len() {
+        let height = random_level(mut seed, config.m)
+        let links = Vec.new<Vec<Candidate>>()
+        for _ in 0..=height { links.push(Vec.new<Candidate>()) }
+        g.nodes.push(Node { links })
+        if i == 0 {
+            g.top = height
+            continue
+        }
+        let start = descend(g, ids, rows, rows[i], height)?
+        let highest = if height < g.top { height } else { g.top }
+        for offset in 0..=highest {
+            let level = highest - offset
+            let ef = if config.ef_construction < i { config.ef_construction } else { i }
+            let choices = expand_layer(g, ids, rows, rows[i], level, start, ef)?
+            let picked = select_links(mut choices, ids, rows, config.m)?
+            start = picked[0]
+            let cap = if level == 0 { config.m * 2 } else { config.m }
+            for c in picked {
+                offer(mut g.nodes[i].links[level], cap, c, ids)
+                let reverse = Candidate { index: i, distance: c.distance }
+                offer(mut g.nodes[c.index].links[level], cap, reverse, ids)
+            }
+        }
+        if height > g.top {
+            g.entry = i
+            g.top = height
+        }
+    }
+    g
+}
+
+/// Build privately and publish only after success. The graph borrows no vectors.
+pub fn Store.build_hnsw(mut db: Store, name: str, config: HnswConfig)
+    fails { StoreError, IndexError, VectorError }
+{
+    if config.m < 2 || config.m > 128 || config.ef_construction < config.m ||
+        config.ef_construction > 4096 { fail .InvalidConfig }
+    let i = db.collections.index_of(name) catch { std.NotFound { .. } => fail StoreError.MissingCollection }
+    let cols = db.collections.values_view()
+    let graph = build_graph(cols[i].rows.keys_view(), cols[i].rows.values_view(), config)?
+    db.indexes.insert(name.clone(), move graph)
+}
+
+pub fn Store.has_hnsw(db: Store, name: str) -> bool { db.indexes.contains(name) }
+
+/// Exact fallback for absent indexes, exhaustive requests or insufficient hits.
+pub fn Store.search_hnsw(db: Store, name: str, query: [f32], k: u64, ef_search: u64)
+    -> Vec<SearchHit> fails { StoreError, IndexError, VectorError }
+{
+    if ef_search == 0 { fail .InvalidBreadth }
+    let .Some(g) = db.indexes.get_view(name) else { return db.search(name, query, k)? }
+    let i = db.collections.index_of(name) catch { std.NotFound { .. } => fail StoreError.MissingCollection }
+    let cols = db.collections.values_view()
+    validate_values(query, cols[i].dimension)?
+    let ids = cols[i].rows.keys_view()
+    let rows = cols[i].rows.values_view()
+    let ef = if ef_search < k { k } else { ef_search }
+    if k == 0 || ef >= ids.len() { return db.search(name, query, k)? }
+    let start = descend(g, ids, rows, query, 0)?
+    let best = expand_layer(g, ids, rows, query, 0, start, ef)?
+    if best.len() < k { return db.search(name, query, k)? }
+    ranked_hits(mut best, ids, k)
+}

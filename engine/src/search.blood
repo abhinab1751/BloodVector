@@ -64,14 +64,20 @@ pub fn Store.search(db: Store, name: str, query: [f32], k: u64) -> Vec<SearchHit
         let distance = cosine_distance(query, rows[i])?
         offer(mut heap, limit, Candidate { index: i, distance }, ids)
     }
+    ranked_hits(mut heap, ids, limit)
+}
+
+priv fn ranked_hits(mut heap: Vec<Candidate>, ids: [str], count: u64) -> Vec<SearchHit> {
+    let limit = heap.len()
     // Move each worst remaining candidate to the end of the active prefix.
     for offset in 1..limit {
         let end = limit - offset
         heap.swap(0, end)
         sift_down(mut heap, end, ids)
     }
-    let hits = Vec.with_capacity<SearchHit>(limit)
-    for item in heap {
+    let hits = Vec.with_capacity<SearchHit>(count)
+    for i in 0..count {
+        let item = heap[i]
         hits.push(SearchHit { record_id: ids[item.index].clone(), distance: item.distance })
     }
     hits
