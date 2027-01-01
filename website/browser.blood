@@ -1,0 +1,37 @@
+namespace bloodvector
+
+// The last row is the query. Return pairs of row index and cosine distance.
+@export("bv_search")
+pub fn bv_search(data: [f32], width: u32, k: u32, ef: u32, mut out: [f64]) -> i32 {
+    run_query(data, width, k.to_u64(), ef.to_u64(), mut out) ?? -1
+}
+
+priv fn run_query(data: [f32], width: u32, k: u64, ef: u64, mut out: [f64]) -> i32
+    fails { StoreError, VectorError, IndexError }
+{
+    let ids = ["00", "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31"]
+    let d = width.to_u64()
+    if d == 0 || d > 4096 || data.len() % d != 0 || data.len() < d * 2 { return -2 }
+    let n = data.len() / d - 1
+    if n > ids.len() || k > n || k == 0 || out.len() < k * 2 { return -2 }
+    let db = Store.new()
+    db.create_collection("memories", width)?
+    for i in 0..n {
+        db.insert("memories", ids[i], data[i*d..(i+1)*d])?
+    }
+    let query = data[n*d..]
+    if ef > 0 {
+        db.build_hnsw("memories", HnswConfig { m: 4, ef_construction: 24, seed: 42 })?
+    }
+    let hits = if ef > 0 { db.search_hnsw("memories", query, k, ef)? } else { db.search("memories", query, k)? }
+    for j in 0..hits.len() {
+        for i in 0..n {
+            if ids[i] == hits[j].record_id {
+                out[2*j] = i.to_f64()
+                out[2*j+1] = hits[j].distance
+                break
+            }
+        }
+    }
+    hits.len().to_i32()
+}
