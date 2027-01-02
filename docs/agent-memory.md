@@ -30,11 +30,10 @@ The offline default counts case-folded words in 512 hashed buckets. It needs no 
 
 ### Ready-made local model
 
-For recall by meaning, install the optional extra from the repository root and pass a `LocalEmbedding`.
+For recall by meaning, install the optional extra and pass a `LocalEmbedding`. [This example](../examples/semantic_memory.py) compares it with word matching.
 
 ```sh
-python3 -m pip install -e './sdk/python[semantic]'
-python3 examples/semantic_memory.py
+python3 -m pip install 'bloodvector[semantic]'
 ```
 
 ```python

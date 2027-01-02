@@ -20,7 +20,7 @@ class FakeEmbedding:
 class ProviderTests(unittest.TestCase):
     def test_missing_extra_names_the_install_command(self):
         with mock.patch.dict(sys.modules, {"model2vec": None}):
-            with self.assertRaisesRegex(ImportError, r"sdk/python\[semantic\]"):
+            with self.assertRaisesRegex(ImportError, r"install 'bloodvector\[semantic\]'"):
                 LocalEmbedding()
 
     def test_callable_can_supply_its_model_id(self):
